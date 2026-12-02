@@ -1,0 +1,375 @@
+const sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
+const $app = document.getElementById('app');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TYPES = {brand:'Brand', tasting:'Tasting room', ecom:'Ecommerce'};
+const PAGE = 50;
+const S = {user:null, ads:[], brands:[], parents:[], bmap:{}, pmap:{}, members:new Map(), group:true, mode:'table', tags:[], grades:{}, utags:{}, watch:new Set(), views:[], sel:null,
+  view:'library', page:0, sort:{k:'date', dir:-1}, f:{q:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''}, urls:{}};
+const EMPTY_F = () => ({q:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''});
+
+// ---------- helpers ----------
+const starsOf = m => m >= 4.5 ? 5 : m >= 3.75 ? 4 : m >= 2.75 ? 3 : m >= 2 ? 2 : 1;
+const starHtml = n => n ? `<span class="stars">${'★'.repeat(n)}<span class="off">${'★'.repeat(5-n)}</span></span>` : '<span class="muted">–</span>';
+const typePills = a => (a.ad_types||[]).map(t => `<span class="pill t-${t}">${esc(TYPES[t]||t)}</span>`).join('');
+const lastSeen = a => (a.seen_dates||[]).slice(-1)[0] || a.start_date || '';
+const hl = a => (a.headline||'').trim() || (a.body||'').trim().split(/\n/)[0].slice(0,90) || '(no copy)';
+const brandName = id => S.bmap[id]?.name || '';
+const parentName = bid => S.pmap[S.bmap[bid]?.parent_id]?.name || '';
+const firstSeen = a => [...(a.seen_dates||[]), a.start_date].filter(Boolean).sort()[0] || '';
+const daysRun = a => { const st = a.start_date || firstSeen(a); if (!st) return null;
+  const en = a.status === 'Active' ? new Date() : new Date(a.end_date || lastSeen(a) || st); return Math.max(0, Math.round((en - new Date(st)) / 864e5)); };
+function promoOf(a){
+  const t = `${a.offer||''} ${a.headline||''} ${a.body||''}`, out = [];
+  let m = t.match(/(\d{1,2})\s?%\s*off/i) || t.match(/save\s+(\d{1,2})\s?%/i); if (m) out.push(m[1] + '% off');
+  m = t.match(/\$\s?(\d+)\s*off/i); if (m) out.push('$' + m[1] + ' off');
+  if (/free shipping|ships free/i.test(t)) out.push('Free shipping');
+  if (/buy \d+.*(get|save)|case discount/i.test(t)) out.push('Volume deal');
+  if (!out.length && (a.tags||[]).includes('Sale / discount')) out.push('Sale');
+  return out;
+}
+const promoPills = a => promoOf(a).map(p => `<span class="pill promo">${esc(p)}</span>`).join('');
+const norm = x => String(x||'').toLowerCase().replace(/\s+/g,' ').trim();
+const groupKey = a => [a.brand_id, norm(a.headline), norm(a.body).slice(0,120)].join('|');
+function visibleRows(){
+  const rows = filtered(); S.members = new Map();
+  if (!S.group) return rows;
+  const byKey = new Map(), out = [];
+  for (const a of rows) { const k = groupKey(a); if (!norm(a.headline) && !norm(a.body)) { out.push(a); continue; }
+    if (byKey.has(k)) { byKey.get(k).push(a); } else { const arr = [a]; byKey.set(k, arr); S.members.set(a.id, arr); out.push(a); } }
+  return out;
+}
+function fail(el, e){ el.textContent = e.message || String(e); }
+
+// ---------- auth + MFA gate ----------
+async function boot(){
+  const {data:{session}} = await sb.auth.getSession();
+  if (!session) return authScreen();
+  const {data:aal} = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+  if (aal.currentLevel === 'aal2') { S.user = session.user; return startApp(); }
+  if (aal.nextLevel === 'aal2') return challengeScreen();
+  return enrollScreen(true);
+}
+function bindOut(){ const b = document.getElementById('out'); if (b) b.onclick = async () => { await sb.auth.signOut(); boot(); }; }
+function shell(inner){ $app.innerHTML = `<div class="auth"><h1>Wine Ad Tracker</h1>${inner}</div>`; }
+function authScreen(mode='in'){
+  shell(`<div class="muted">${mode==='in'?'Sign in to your account':mode==='up'?'Create your account (invite only)':'Reset your password'}</div>
+  <form id="f"><input type="email" id="em" placeholder="Email" required autocomplete="email">
+  ${mode==='reset'?'':'<input type="password" id="pw" placeholder="Password (min 10 characters)" minlength="10" required autocomplete="'+(mode==='in'?'current':'new')+'-password">'}
+  <button class="primary">${mode==='in'?'Sign in':mode==='up'?'Create account':'Send reset link'}</button><div class="err" id="err"></div></form>
+  <div class="small">${mode==='in'?'<button class="link" id="a1">Create account</button> · <button class="link" id="a2">Forgot password?</button>':'<button class="link" id="a1">Back to sign in</button>'}</div>`);
+  document.getElementById('a1').onclick = () => authScreen(mode==='in'?'up':'in');
+  if (mode==='in') document.getElementById('a2').onclick = () => authScreen('reset');
+  document.getElementById('f').onsubmit = async ev => {
+    ev.preventDefault(); const err = document.getElementById('err'); err.textContent = '';
+    const email = em.value.trim().toLowerCase(), password = document.getElementById('pw')?.value;
+    let r;
+    if (mode==='in') r = await sb.auth.signInWithPassword({email, password});
+    else if (mode==='up') { r = await sb.auth.signUp({email, password, options:{emailRedirectTo: location.href.split('#')[0]}}); if (!r.error) return shell('<p>Check your email and click the confirmation link, then sign in.</p>'); }
+    else { r = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.href.split('#')[0]}); if (!r.error) return shell('<p>If that email has an account, a reset link is on its way.</p>'); }
+    if (r.error) {
+      if (mode==='up' && /database error saving new user/i.test(r.error.message)) err.textContent = 'This email has not been invited yet. Ask your account admin to add it, then try again.';
+      else fail(err, r.error);
+      return;
+    }
+    boot();
+  };
+}
+// Supabase returns the QR as raw SVG markup (or sometimes a data URI); encode it so it is safe inside src="..."
+const qrSrc = q => q.startsWith('data:') ? q.replace(/"/g, '%22') : 'data:image/svg+xml;utf8,' + encodeURIComponent(q);
+async function enrollScreen(required){
+  const {data:fs} = await sb.auth.mfa.listFactors();
+  for (const f of fs?.all || []) if (f.factor_type==='totp' && f.status==='unverified') await sb.auth.mfa.unenroll({factorId:f.id});
+  const {data, error} = await sb.auth.mfa.enroll({factorType:'totp', friendlyName:'Authenticator '+new Date().toISOString().slice(0,10)});
+  if (error) return shell(`<div class="err">${esc(error.message)}</div>`);
+  shell(`<p><b>Set up two-factor authentication</b></p><p class="small muted">Scan this code with Google Authenticator, 1Password or Authy, then enter the 6-digit code.${required?' 2FA is required for every account.':''}</p>
+  <img class="qr" src="${qrSrc(data.totp.qr_code)}" alt="QR code"><div class="small muted">Can't scan? Secret: <code>${esc(data.totp.secret)}</code></div>
+  <form id="f"><input id="code" inputmode="numeric" maxlength="6" placeholder="123456" required autofocus><button class="primary">Verify</button><div class="err" id="err"></div></form>
+  ${required?'<button class="link" id="out">Sign out</button>':''}`);
+  if (required) document.getElementById('out').onclick = async () => { await sb.auth.signOut(); boot(); };
+  document.getElementById('f').onsubmit = async ev => {
+    ev.preventDefault();
+    const {data:ch, error:e1} = await sb.auth.mfa.challenge({factorId:data.id}); if (e1) return fail(err, e1);
+    const {error:e2} = await sb.auth.mfa.verify({factorId:data.id, challengeId:ch.id, code:code.value.trim()}); if (e2) return fail(err, e2);
+    boot();
+  };
+}
+async function challengeScreen(){
+  const {data:fs} = await sb.auth.mfa.listFactors();
+  const f = fs.totp[0];
+  shell(`<p><b>Two-factor code</b></p><p class="small muted">Enter the 6-digit code from your authenticator app.</p>
+  <form id="f"><input id="code" inputmode="numeric" maxlength="6" placeholder="123456" required autofocus><button class="primary">Verify</button><div class="err" id="err"></div></form>
+  <button class="link" id="out">Sign out</button><p class="small muted">Lost your device? Use a second enrolled device, or ask the account admin to reset your 2FA.</p>`);
+  document.getElementById('out').onclick = async () => { await sb.auth.signOut(); boot(); };
+  document.getElementById('f').onsubmit = async ev => {
+    ev.preventDefault();
+    const {data:ch, error:e1} = await sb.auth.mfa.challenge({factorId:f.id}); if (e1) return fail(err, e1);
+    const {error:e2} = await sb.auth.mfa.verify({factorId:f.id, challengeId:ch.id, code:code.value.trim()}); if (e2) return fail(err, e2);
+    boot();
+  };
+}
+sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') recoveryScreen(); });
+function recoveryScreen(){
+  shell(`<p><b>Choose a new password</b></p><form id="f"><input type="password" id="pw" minlength="10" required placeholder="New password"><button class="primary">Save</button><div class="err" id="err"></div></form>`);
+  document.getElementById('f').onsubmit = async ev => { ev.preventDefault(); const {error} = await sb.auth.updateUser({password:pw.value}); if (error) return fail(err, error); boot(); };
+}
+
+// ---------- data ----------
+async function fetchAll(table, select='*'){
+  let out = [], from = 0;
+  for (;;) { const {data, error} = await sb.from(table).select(select).range(from, from+999); if (error) throw error; out = out.concat(data); if (data.length < 1000) break; from += 1000; }
+  return out;
+}
+async function loadData(){
+  const [ads, brands, parents, tags, grades, utags, watch, views] = await Promise.all([fetchAll('ads'), fetchAll('brands'), fetchAll('parent_companies'), fetchAll('tags'), fetchAll('user_grades'), fetchAll('user_tags'), fetchAll('watchlist'), fetchAll('saved_views')]);
+  S.ads = ads; S.brands = brands.sort((a,b)=>a.name.localeCompare(b.name)); S.parents = parents.sort((a,b)=>a.name.localeCompare(b.name));
+  S.bmap = Object.fromEntries(S.brands.map(b => [b.id, b])); S.pmap = Object.fromEntries(S.parents.map(p => [p.id, p])); S.tags = tags.sort((a,b)=>a.sort-b.sort).map(t=>t.name);
+  S.grades = Object.fromEntries(grades.map(g => [g.ad_id, g]));
+  S.utags = {}; for (const t of utags) (S.utags[t.ad_id] ||= []).push(t.tag);
+  S.watch = new Set(watch.map(w => w.brand_id)); S.views = views.sort((a,b)=>a.name.localeCompare(b.name));
+}
+async function startApp(){
+  $app.innerHTML = '<div class="auth"><div class="muted">Loading…</div></div>';
+  const {data:prof} = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
+  S.profile = prof;
+  if (!prof) return shell('<p><b>No access yet</b></p><p class="small muted">Your account is not on the invite list. Ask the account admin to invite this email.</p><button class="link" id="out">Sign out</button>') || bindOut();
+  if (prof.disabled) return shell('<p><b>Access paused</b></p><p class="small muted">Your access has been turned off. Contact the account admin.</p><button class="link" id="out">Sign out</button>') || bindOut();
+  try { await loadData(); } catch(e){ return shell(`<div class="err">${esc(e.message)}</div>`); }
+  render();
+}
+
+// ---------- filtering ----------
+function filtered(){
+  const f = S.f, q = f.q.toLowerCase();
+  let r = S.ads.filter(a => {
+    if (f.parent && S.bmap[a.brand_id]?.parent_id !== f.parent) return false;
+    if (f.brand && a.brand_id !== f.brand) return false;
+    if (f.type && !(a.ad_types||[]).includes(f.type)) return false;
+    if (f.tag && !(a.tags||[]).includes(f.tag) && !(S.utags[a.id]||[]).includes(f.tag)) return false;
+    if (f.status && a.status !== f.status) return false;
+    if (f.watch && !S.watch.has(a.brand_id)) return false;
+    if (f.ai && (a.ai_stars||0) < +f.ai) return false;
+    if (f.my === 'none' && S.grades[a.id]?.stars) return false;
+    if (f.my && f.my !== 'none' && (S.grades[a.id]?.stars||0) < +f.my) return false;
+    if (q && !`${a.headline} ${a.body} ${a.offer} ${a.wine_sku} ${a.notes} ${brandName(a.brand_id)} ${parentName(a.brand_id)}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+  const {k, dir} = S.sort;
+  const val = a => k==='parent'?parentName(a.brand_id):k==='first'?firstSeen(a):k==='days'?(daysRun(a)??-1):k==='brand'?brandName(a.brand_id):k==='ai'?(a.ai_stars||0):k==='my'?(S.grades[a.id]?.stars||0):k==='headline'?(a.headline||''):lastSeen(a);
+  return r.sort((a,b) => (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * dir);
+}
+async function signUrls(ads){
+  const need = [...new Set(ads.map(a => a.creative_paths?.[0]).filter(p => p && !S.urls[p]))];
+  if (!need.length) return;
+  const {data, error} = await sb.storage.from('creatives').createSignedUrls(need, 3600);
+  if (error) { console.error('signed url error', error); return; }
+  (data||[]).forEach(d => { if (d.signedUrl && !d.error) S.urls[d.path] = d.signedUrl; else console.warn('no image for', d.path, d.error); });
+}
+function paintImages(root){
+  root.querySelectorAll('img[data-p]').forEach(img => {
+    const u = S.urls[img.dataset.p];
+    if (u && img.getAttribute('src') !== u) img.setAttribute('src', u);
+    img.onerror = () => { if (img.dataset.retried) return; img.dataset.retried = '1'; delete S.urls[img.dataset.p];
+      signUrls([{creative_paths:[img.dataset.p]}]).then(() => { const n = S.urls[img.dataset.p]; if (n) img.setAttribute('src', n); }); };
+  });
+}
+
+// ---------- render ----------
+function render(){
+  const nav = [['library','Library'],['brands','Brands'],['dashboard','Dashboard'],['account','Account']]; if (S.profile?.role === 'admin') nav.push(['admin','Admin']);
+  $app.innerHTML = `<div class="topbar"><h1>Wine Ad Tracker</h1><nav>${nav.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</nav><div class="spacer"></div><span class="small">${esc(S.user.email)}</span><button id="so">Sign out</button></div><div id="body"></div>`;
+  document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { S.view = b.dataset.v; render(); });
+  document.getElementById('so').onclick = async () => { await sb.auth.signOut(); S.user = null; boot(); };
+  ({library:libraryView, brands:brandsView, dashboard:dashView, account:accountView, admin:adminView})[S.view]();
+}
+async function libraryView(){
+  const rows = visibleRows(), pages = Math.max(1, Math.ceil(rows.length/(S.mode==='grid'?36:PAGE))), PG = S.mode==='grid'?36:PAGE; S.page = Math.min(S.page, pages-1);
+  const slice = rows.slice(S.page*PG, S.page*PG+PG);
+  const f = S.f, sel = S.sel && S.ads.find(a => a.id === S.sel);
+  const opt = (v, l, cur) => `<option value="${esc(v)}" ${String(cur)===String(v)?'selected':''}>${esc(l)}</option>`;
+  const brandOpts = S.parents.map(p => { const bs = S.brands.filter(b => b.parent_id === p.id && (!f.parent || f.parent === p.id)); return bs.length ? `<optgroup label="${esc(p.name)}">${bs.map(b=>opt(b.id,b.name,f.brand)).join('')}</optgroup>` : ''; }).join('');
+  const dup = a => { const m = S.members.get(a.id); return m && m.length > 1 ? `<span class="pill dup" title="${m.length} ads share this creative and copy">×${m.length}</span>` : ''; };
+  const img = (a, cls) => a.creative_paths?.[0] ? `<img class="${cls}" data-p="${esc(a.creative_paths[0])}" alt="">` : `<div class="${cls}"></div>`;
+  const run = a => { const d = daysRun(a); return d == null ? '' : `${d} day${d===1?'':'s'}`; };
+  const body = document.getElementById('body');
+  const list = S.mode === 'grid'
+   ? `<div class="grid">${slice.map(a=>`<div class="gcard ${a.id===S.sel?'sel':''}" data-id="${a.id}">${img(a,'gimg')}<div class="gbody"><div class="small muted">${esc(parentName(a.brand_id))}</div><b>${esc(brandName(a.brand_id))}</b> ${dup(a)}<div class="gh">${esc(hl(a))}</div><div>${typePills(a)}${promoPills(a)}</div><div class="small">${daysRun(a)>=30?`<span class="pill long">${daysRun(a)}d running</span> `:''}${starHtml(a.ai_stars)} ${S.grades[a.id]?.stars?'· mine '+starHtml(S.grades[a.id].stars):''}</div></div></div>`).join('')}</div>`
+   : `<table><thead><tr><th></th>${[['brand','Brand / parent'],['headline','Ad'],['','Type / promo'],['ai','AI'],['my','Mine'],['first','First seen'],['days','Run'],['date','Last seen']].map(([k,l])=>`<th data-sort="${k}">${l}${S.sort.k===k?(S.sort.dir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead>
+    <tbody>${slice.map(a=>`<tr class="row ${a.id===S.sel?'sel':''}" data-id="${a.id}"><td>${img(a,'thumb')}</td>
+      <td><b>${esc(brandName(a.brand_id))}</b>${S.watch.has(a.brand_id)?' ★':''}<div class="small muted">${esc(parentName(a.brand_id))}</div></td>
+      <td><b>${esc(hl(a))}</b> ${dup(a)}<div class="clip small muted">${esc(a.body||'')}</div><div>${(a.tags||[]).slice(0,4).map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div></td>
+      <td>${typePills(a)}<div>${promoPills(a)}</div></td><td>${starHtml(a.ai_stars)}</td><td>${starHtml(S.grades[a.id]?.stars)}</td>
+      <td class="small nowrap">${esc(firstSeen(a))}</td><td class="small nowrap ${daysRun(a)>=30?'long':''}">${esc(run(a))}${daysRun(a)>=30?' 🔥':''}<div class="muted">${esc(a.status||'')}</div></td><td class="small nowrap">${esc(lastSeen(a))}</td></tr>`).join('')}</tbody></table>`;
+  body.innerHTML = `<div class="layout ${sel?'detail':''}">
+  <aside class="side"><input type="search" id="q" placeholder="Search ( / )" value="${esc(f.q)}">
+    <h3>Filters</h3>
+    <label>Parent company<select id="fparent">${opt('','All parent companies',f.parent)}${S.parents.filter(p=>S.brands.some(b=>b.parent_id===p.id)).map(p=>opt(p.id,p.name,f.parent)).join('')}</select></label>
+    <label>Brand<select id="fbrand">${opt('','All brands',f.brand)}${brandOpts}</select></label>
+    <label>Ad type<select id="ftype">${opt('','All types',f.type)}${Object.entries(TYPES).map(([k,l])=>opt(k,l,f.type)).join('')}</select></label>
+    <label>Tag<select id="ftag">${opt('','Any tag',f.tag)}${S.tags.map(t=>opt(t,t,f.tag)).join('')}</select></label>
+    <label>Status<select id="fstatus">${opt('','Any',f.status)}${opt('Active','Active',f.status)}${opt('Inactive','Inactive',f.status)}</select></label>
+    <label>AI grade<select id="fai">${opt('','Any',f.ai)}${[5,4,3,2].map(n=>opt(n,n+'★ and up',f.ai)).join('')}</select></label>
+    <label>My grade<select id="fmy">${opt('','Any',f.my)}${opt('none','Not yet graded',f.my)}${[5,4,3,2].map(n=>opt(n,n+'★ and up',f.my)).join('')}</select></label>
+    <label><input type="checkbox" id="fwatch" ${f.watch?'checked':''}> Watched brands only</label>
+    <button id="clr" class="link">Clear filters</button>
+    <h3>Saved views</h3>${S.views.map(v=>`<div class="view-item" data-view="${v.id}"><span>${esc(v.name)}</span><button class="link" data-del="${v.id}" title="Delete">×</button></div>`).join('')||'<div class="small muted">None yet</div>'}
+    <div style="margin-top:8px"><input type="text" id="vname" placeholder="Name this view"><button id="vsave" style="margin-top:4px">Save current filters</button></div>
+    <p class="small muted" style="margin-top:18px"><kbd>j</kbd>/<kbd>k</kbd> next/prev · <kbd>1</kbd>-<kbd>5</kbd> grade · <kbd>w</kbd> watch brand · <kbd>/</kbd> search · <kbd>Esc</kbd> close</p>
+  </aside>
+  <section class="main"><div class="row" style="margin-bottom:8px"><span class="small muted">${rows.length} ${S.group?'unique creatives':'ads'}${S.group?` (${filtered().length} ads)`:''}</span><span class="spacer"></span>
+    <label class="small"><input type="checkbox" id="grp" ${S.group?'checked':''}> Group duplicates</label>
+    <button id="mt" class="${S.mode==='table'?'primary':''}">Table</button><button id="mg" class="${S.mode==='grid'?'primary':''}">Grid</button><button id="csv">Export CSV</button></div>
+    ${parentStrip()}
+    ${list}
+    <div class="pager"><button id="prev" ${S.page?'':'disabled'}>‹ Prev</button><span class="small">Page ${S.page+1} of ${pages}</span><button id="next" ${S.page<pages-1?'':'disabled'}>Next ›</button></div>
+  </section>${sel?'<aside class="detailp" id="det"></aside>':''}</div>`;
+  const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
+  on('q','input', e => { f.q = e.target.value; S.page = 0; clearTimeout(S.qt); S.qt = setTimeout(() => { libraryView().then(()=>{const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99);}); }, 250); });
+  for (const [id,key] of [['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; libraryView(); });
+  on('fwatch','change', e => { f.watch = e.target.checked; S.page = 0; libraryView(); });
+  on('grp','change', e => { S.group = e.target.checked; S.page = 0; libraryView(); });
+  on('mt','click', () => { S.mode = 'table'; S.page = 0; libraryView(); }); on('mg','click', () => { S.mode = 'grid'; S.page = 0; libraryView(); });
+  on('csv','click', exportCsv);
+  on('clr','click', () => { S.f = EMPTY_F(); S.page = 0; libraryView(); });
+  on('prev','click', () => { S.page--; libraryView(); }); on('next','click', () => { S.page++; libraryView(); });
+  body.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => { const k = th.dataset.sort; if (!k) return; S.sort = {k, dir: S.sort.k===k ? -S.sort.dir : -1}; libraryView(); });
+  body.querySelectorAll('[data-id]').forEach(el => { if (el.dataset.id) el.onclick = () => { S.sel = el.dataset.id; libraryView(); }; });
+  body.querySelectorAll('[data-view]').forEach(el => el.onclick = e => { if (e.target.dataset.del) return; const v = S.views.find(x => x.id === el.dataset.view); S.f = {...EMPTY_F(), ...v.filters}; S.page = 0; libraryView(); });
+  body.querySelectorAll('[data-del]').forEach(el => el.onclick = async () => { await sb.from('saved_views').delete().eq('id', el.dataset.del); S.views = S.views.filter(v => v.id !== el.dataset.del); libraryView(); });
+  on('vsave','click', async () => { const name = document.getElementById('vname').value.trim(); if (!name) return;
+    const {data, error} = await sb.from('saved_views').insert({name, filters:{...S.f}}).select().single(); if (error) return alert(error.message); S.views.push(data); libraryView(); });
+  if (sel) detailPanel(sel);
+  paintImages(body);
+  await signUrls(slice);
+  paintImages(body);
+}
+function parentStrip(){
+  if (!S.f.parent) return '';
+  const ids = new Set(S.brands.filter(b => b.parent_id === S.f.parent).map(b => b.id));
+  const ads = S.ads.filter(a => ids.has(a.brand_id)), act = ads.filter(a => a.status === 'Active');
+  const t = k => ads.filter(a => (a.ad_types||[]).includes(k)).length, g = ads.filter(a => a.ai_stars), avg = g.length ? (g.reduce((x,a)=>x+a.ai_stars,0)/g.length).toFixed(1) : '–';
+  const long = act.filter(a => daysRun(a) >= 30).length;
+  return `<div class="stats strip"><div class="stat"><b>${esc(S.pmap[S.f.parent]?.name||'')}</b>${ids.size} brands</div><div class="stat"><b>${act.length}</b>active of ${ads.length} ads</div>
+  <div class="stat"><b>${t('brand')} / ${t('tasting')} / ${t('ecom')}</b>brand / tasting room / ecommerce</div><div class="stat"><b>${avg}★</b>avg AI grade</div><div class="stat"><b>${long}</b>active 30+ days</div></div>`;
+}
+function exportCsv(){
+  const cols = ['parent_company','brand','headline','body','ad_types','tags','promo','ai_stars','my_stars','first_seen','last_seen','days_running','status','format','platforms','landing_url','library_url'];
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const lines = [cols.join(',')].concat(filtered().map(a => [parentName(a.brand_id), brandName(a.brand_id), hl(a), a.body, (a.ad_types||[]).join('; '), (a.tags||[]).join('; '), promoOf(a).join('; '), a.ai_stars, S.grades[a.id]?.stars, firstSeen(a), lastSeen(a), daysRun(a), a.status, a.format, (a.platforms||[]).join('; '), a.landing_url, a.library_url].map(q).join(',')));
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/csv'}));
+  const l = document.createElement('a'); l.href = url; l.download = 'wine-ads-view.csv'; l.click(); URL.revokeObjectURL(url);
+}
+async function detailPanel(a){
+  const el = document.getElementById('det'), g = S.grades[a.id] || {}, mine = S.utags[a.id] || [];
+  await signUrls([a]);
+  const imgs = (a.creative_paths||[]).slice(0,1).map(p => `<img data-p="${esc(p)}" alt="Ad creative">`).join('');
+  const rub = ['hook','visual','offer','brand'];
+  el.innerHTML = `<div class="small muted">${esc(parentName(a.brand_id))}</div><div class="row"><b>${esc(brandName(a.brand_id))}</b> <button class="link" id="watch">${S.watch.has(a.brand_id)?'★ Watching':'☆ Watch brand'}</button> <button class="link" id="close" style="float:right">Close ✕</button></div>
+  ${imgs}<div class="card"><b>My grade</b> ${starHtml(g.stars)}
+    <div class="rubric" style="margin-top:8px">${rub.map(r=>`<span class="small">${r[0].toUpperCase()+r.slice(1)}</span><select data-r="${r}"><option value="">–</option>${[1,2,3,4,5].map(n=>`<option ${g[r]===n?'selected':''}>${n}</option>`).join('')}</select>`).join('')}
+    <span class="small">Overall</span><span class="starpick">${[1,2,3,4,5].map(n=>`<button data-s="${n}" class="${g.stars>=n?'on':''}">★</button>`).join('')}</span></div>
+    <textarea id="note" rows="3" placeholder="My notes" style="width:100%;margin-top:8px">${esc(g.note||'')}</textarea><button id="gsave" class="primary" style="margin-top:6px">Save grade</button></div>
+  <div>${typePills(a)}${promoPills(a)}${(a.tags||[]).map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div>
+  <h3 style="margin:8px 0 2px">${esc(hl(a))}</h3><p style="white-space:pre-wrap">${esc(a.body||'')}</p>
+  <p class="small muted">${esc(a.cta||'')}${a.landing_url?` · <a href="${esc(a.landing_url)}" target="_blank" rel="noopener noreferrer">${esc(a.landing_page_type||'Landing page')}</a>`:''}${a.library_url?` · <a href="${esc(a.library_url)}" target="_blank" rel="noopener noreferrer">Meta Ad Library</a>`:''}<br>${esc(a.format||'')} · ${esc((a.platforms||[]).join(', '))} · ${esc(a.status||'')} · first seen ${esc(firstSeen(a))}${daysRun(a)!=null?' · running '+daysRun(a)+' days':''}<br>seen ${esc((a.seen_dates||[]).join(', '))}</p>
+  ${(S.members.get(a.id)||[]).length>1?`<div class="card small"><b>${S.members.get(a.id).length} ads share this creative</b>${S.members.get(a.id).map(m=>`<div>${m.library_url?`<a href="${esc(m.library_url)}" target="_blank" rel="noopener noreferrer">${esc(m.library_id)}</a>`:'no library id'} · ${esc(m.status||'')} · first seen ${esc(firstSeen(m))}</div>`).join('')}</div>`:''}
+  <div class="card"><b>AI grade</b> ${starHtml(a.ai_stars)}<div class="small muted">Hook ${a.ai_hook??'–'} · Visual ${a.ai_visual??'–'} · Offer ${a.ai_offer??'–'} · Brand ${a.ai_brand??'–'}</div><div class="small">${esc(a.ai_reason||'')}</div></div>
+  <div class="card"><b>My tags</b><div id="mytags">${mine.map(t=>`<span class="pill">${esc(t)} <button class="link" data-rt="${esc(t)}">×</button></span>`).join('')}</div>
+    <input id="newtag" placeholder="Add a tag and press Enter" style="width:100%;margin-top:6px"></div>`;
+  paintImages(el);
+  document.getElementById('close').onclick = () => { S.sel = null; libraryView(); };
+  document.getElementById('watch').onclick = () => toggleWatch(a.brand_id);
+  let draft = {...g};
+  const saveGrade = async () => {
+    const m = rub.map(r => draft[r]).filter(Boolean);
+    if (!draft.stars && m.length === 4) draft.stars = starsOf(m.reduce((x,y)=>x+y,0)/4);
+    if (!draft.stars) return alert('Pick an overall star rating or fill all four rubric scores.');
+    const row = {ad_id:a.id, hook:draft.hook||null, visual:draft.visual||null, offer:draft.offer||null, brand:draft.brand||null, stars:draft.stars, note:document.getElementById('note').value||null, updated_at:new Date().toISOString()};
+    const {data, error} = await sb.from('user_grades').upsert(row, {onConflict:'user_id,ad_id'}).select().single();
+    if (error) return alert(error.message); S.grades[a.id] = data; libraryView();
+  };
+  el.querySelectorAll('select[data-r]').forEach(s => s.onchange = () => { draft[s.dataset.r] = +s.value || null; const m = rub.map(r=>draft[r]).filter(Boolean); if (m.length===4) draft.stars = starsOf(m.reduce((x,y)=>x+y,0)/4); detailPaint(); });
+  const detailPaint = () => el.querySelectorAll('.starpick button').forEach(b => b.classList.toggle('on', draft.stars >= +b.dataset.s));
+  el.querySelectorAll('.starpick button').forEach(b => b.onclick = () => { draft.stars = +b.dataset.s; detailPaint(); });
+  document.getElementById('gsave').onclick = saveGrade;
+  S.quickGrade = n => { draft.stars = n; saveGrade(); };
+  document.getElementById('newtag').onkeydown = async e => { if (e.key !== 'Enter') return; const tag = e.target.value.trim(); if (!tag) return;
+    const {error} = await sb.from('user_tags').upsert({ad_id:a.id, tag}, {onConflict:'user_id,ad_id,tag'}); if (error) return alert(error.message); (S.utags[a.id] ||= []).push(tag); S.utags[a.id] = [...new Set(S.utags[a.id])]; detailPanel(a); };
+  el.querySelectorAll('[data-rt]').forEach(b => b.onclick = async () => { await sb.from('user_tags').delete().eq('ad_id', a.id).eq('tag', b.dataset.rt); S.utags[a.id] = S.utags[a.id].filter(t => t !== b.dataset.rt); detailPanel(a); });
+}
+async function toggleWatch(brandId){
+  if (S.watch.has(brandId)) { await sb.from('watchlist').delete().eq('brand_id', brandId); S.watch.delete(brandId); }
+  else { const {error} = await sb.from('watchlist').insert({brand_id:brandId}); if (error) return alert(error.message); S.watch.add(brandId); }
+  render();
+}
+function brandsView(){
+  const counts = {}; S.ads.forEach(a => { const c = counts[a.brand_id] ||= {n:0, s:0, g:0}; c.n++; if (a.ai_stars) { c.s += a.ai_stars; c.g++; } });
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - 50px)"><table><thead><tr><th>Brand</th><th>Parent company</th><th>Ads</th><th>Avg AI grade</th><th>Watch</th></tr></thead><tbody>${S.brands.filter(b=>counts[b.id]).map(b => { const c = counts[b.id];
+    return `<tr><td><button class="link" data-b="${b.id}">${esc(b.name)}</button></td><td>${esc(parentName(b.id))}</td><td>${c.n}</td><td>${c.g?(c.s/c.g).toFixed(1):'–'}</td><td><button data-w="${b.id}">${S.watch.has(b.id)?'★ Watching':'☆ Watch'}</button></td></tr>`; }).join('')}</tbody></table></div>`;
+  document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => toggleWatch(b.dataset.w));
+  document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), brand: b.dataset.b}; S.view = 'library'; S.page = 0; render(); });
+}
+function dashView(){
+  const n = k => S.ads.filter(a => (a.ad_types||[]).includes(k)).length;
+  const graded = Object.values(S.grades).length, wAds = S.ads.filter(a => S.watch.has(a.brand_id));
+  const byParent = S.parents.map(p => { const bids = new Set(S.brands.filter(b => b.parent_id === p.id).map(b => b.id)); const ads = S.ads.filter(a => bids.has(a.brand_id));
+    const t = {}; ads.forEach(a => (a.ad_types||[]).forEach(x => t[x] = (t[x]||0)+1)); return {id:p.id, name:p.name, n:ads.length, nb:[...bids].filter(id => S.ads.some(a => a.brand_id===id)).length, t}; }).filter(p => p.n).sort((a,b) => b.n - a.n);
+  const top = [...S.ads].filter(a=>a.ai_stars===5).slice(0,8);
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - 50px)"><div class="stats">
+  <div class="stat"><b>${S.ads.length}</b>ads tracked</div><div class="stat"><b>${S.brands.length}</b>brands</div>
+  ${Object.entries(TYPES).map(([k,l])=>`<div class="stat"><b>${n(k)}</b>${l}</div>`).join('')}
+  <div class="stat"><b>${graded}</b>graded by me</div><div class="stat"><b>${wAds.length}</b>ads from watched brands</div></div>
+  <div class="card"><b>By parent company</b><table style="margin-top:8px"><thead><tr><th>Parent</th><th>Brands</th><th>Ads</th>${Object.values(TYPES).map(l=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${byParent.map(p=>`<tr><td><button class="link" data-par="${p.id}">${esc(p.name)}</button></td><td>${p.nb}</td><td>${p.n}</td>${Object.keys(TYPES).map(k=>`<td>${p.t[k]||0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+  <div class="card"><b>5★ by AI grade</b>${top.map(a=>`<div class="small" style="padding:3px 0">${esc(brandName(a.brand_id))} — ${esc(hl(a))}</div>`).join('')}</div></div>`;
+  document.querySelectorAll('[data-par]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), parent: b.dataset.par}; S.view = 'library'; S.page = 0; render(); });
+}
+async function accountView(){
+  const {data:fs} = await sb.auth.mfa.listFactors();
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - 50px);max-width:640px"><div class="card"><b>Signed in as</b> ${esc(S.user.email)}</div>
+  <div class="card"><b>Two-factor devices</b>${(fs.totp||[]).map(f=>`<div style="padding:4px 0">${esc(f.friendly_name||'Authenticator')} <button class="link" data-rm="${f.id}">Remove</button></div>`).join('')}
+  <p class="small muted">Enroll a second device as a backup in case you lose your phone. You must always keep at least one.</p><button id="add">Add another device</button></div>
+  <div class="card"><b>Change password</b><form id="pwf" style="display:flex;gap:8px;margin-top:6px"><input type="password" id="np" minlength="10" required placeholder="New password"><button>Update</button></form><div class="err" id="err"></div></div></div>`;
+  document.getElementById('add').onclick = () => enrollScreen(false);
+  document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if ((fs.totp||[]).length < 2) return alert('Enroll a second device before removing your only one.'); await sb.auth.mfa.unenroll({factorId:b.dataset.rm}); accountView(); });
+  document.getElementById('pwf').onsubmit = async e => { e.preventDefault(); const {error} = await sb.auth.updateUser({password:np.value}); document.getElementById('err').textContent = error ? error.message : 'Password updated.'; };
+}
+
+// ---------- admin: invites + access ----------
+async function adminView(){
+  const body = document.getElementById('body');
+  body.innerHTML = '<div class="main" style="height:calc(100vh - 50px)">Loading…</div>';
+  const [{data:inv, error:e1}, {data:profs, error:e2}] = await Promise.all([sb.from('allowed_emails').select('*').order('created_at'), sb.from('profiles').select('*')]);
+  if (e1 || e2) return body.innerHTML = `<div class="main err">${esc((e1||e2).message)}</div>`;
+  const pmail = Object.fromEntries(profs.map(p => [p.email.toLowerCase(), p]));
+  const roleSel = (id, cur) => `<select data-role="${esc(id)}">${['admin','beta','member'].map(r=>`<option ${r===cur?'selected':''}>${r}</option>`).join('')}</select>`;
+  body.innerHTML = `<div class="main" style="height:calc(100vh - 50px);max-width:900px">
+  <div class="card"><b>Invite someone</b><p class="small muted">They can then create an account at this site with that exact email, confirm it and set up 2FA. Roles: <b>admin</b> manages access, <b>beta</b> is a tester, <b>member</b> is a regular customer.</p>
+  <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" placeholder="email@company.com" required style="min-width:260px"><select id="irole"><option>beta</option><option>member</option><option>admin</option></select><input id="inote" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
+  <div class="card" style="padding:0"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${inv.map(i => { const p = pmail[i.email];
+    const status = !p ? '<span class="pill">Invited, not signed up</span>' : p.disabled ? '<span class="pill" style="background:#fde2e0;color:#a12622">Access paused</span>' : '<span class="pill t-tasting">Active</span>';
+    const me = p && p.id === S.user.id;
+    return `<tr><td>${esc(i.email)}${me?' <span class="muted small">(you)</span>':''}</td><td>${roleSel(i.email, i.role)}</td><td>${status}</td><td class="small">${esc(i.note||'')}</td>
+    <td class="nowrap">${p && !me ? `<button data-tog="${p.id}" data-dis="${p.disabled?0:1}">${p.disabled?'Restore access':'Pause access'}</button> ` : ''}${me?'':`<button class="link" data-rm="${esc(i.email)}">Remove</button>`}</td></tr>`; }).join('')}</tbody></table></div>
+  <p class="small muted">Pause access cuts off data immediately but keeps the account and its grades. Remove deletes the invite (an existing account keeps working until paused). To reset someone's 2FA, delete their authenticator in the Supabase dashboard under Authentication &gt; Users.</p></div>`;
+  document.getElementById('inv').onsubmit = async e => { e.preventDefault();
+    const email = iem.value.trim().toLowerCase(), role = irole.value;
+    const {error} = await sb.from('allowed_emails').upsert({email, role, is_admin: role==='admin', note: inote.value.trim() || null}, {onConflict:'email'});
+    if (error) return document.getElementById('ierr').textContent = error.message; adminView(); };
+  body.querySelectorAll('[data-role]').forEach(el => el.onchange = async () => { const email = el.dataset.role, role = el.value;
+    if (email === S.user.email.toLowerCase() && role !== 'admin' && !confirm('Remove your own admin role?')) return adminView();
+    const {error} = await sb.from('allowed_emails').update({role, is_admin: role==='admin'}).eq('email', email); if (error) return alert(error.message);
+    const p = pmail[email]; if (p) await sb.from('profiles').update({role, is_admin: role==='admin'}).eq('id', p.id); adminView(); });
+  body.querySelectorAll('[data-tog]').forEach(el => el.onclick = async () => { const {error} = await sb.from('profiles').update({disabled: el.dataset.dis === '1'}).eq('id', el.dataset.tog); if (error) return alert(error.message); adminView(); });
+  body.querySelectorAll('[data-rm]').forEach(el => el.onclick = async () => { if (!confirm('Remove invite for ' + el.dataset.rm + '?')) return; const {error} = await sb.from('allowed_emails').delete().eq('email', el.dataset.rm); if (error) return alert(error.message); adminView(); });
+}
+
+// ---------- keyboard ----------
+document.addEventListener('keydown', e => {
+  if (!S.user || S.view !== 'library' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { if (e.key==='Escape') document.activeElement.blur(); return; }
+  const rows = visibleRows(), i = rows.findIndex(a => a.id === S.sel);
+  if (e.key === '/') { e.preventDefault(); document.getElementById('q')?.focus(); }
+  else if (e.key === 'j' || e.key === 'k') { const n = rows[i + (e.key==='j'?1:-1)] || rows[0]; if (n) { S.sel = n.id; S.page = Math.floor(rows.indexOf(n)/(S.mode==='grid'?36:PAGE)); libraryView(); } }
+  else if (/^[1-5]$/.test(e.key) && S.sel) S.quickGrade?.(+e.key);
+  else if (e.key === 'w' && S.sel) toggleWatch(S.ads.find(a=>a.id===S.sel).brand_id);
+  else if (e.key === 'Escape') { S.sel = null; libraryView(); }
+});
+boot();
