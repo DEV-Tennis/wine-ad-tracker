@@ -66,7 +66,7 @@ async function boot(){
   return enrollScreen(true);
 }
 function bindOut(){ const b = document.getElementById('out'); if (b) b.onclick = async () => { await sb.auth.signOut(); boot(); }; }
-function shell(inner){ $app.innerHTML = `<div class="authwrap contours"><div class="auth"><h1>Wine Ad Tracker</h1>${inner}</div></div>`; }
+function shell(inner){ $app.innerHTML = `<div class="authwrap"><div class="auth"><h1>Wine Ad Tracker</h1>${inner}</div></div>`; }
 function authScreen(mode='in'){
   shell(`<div class="muted">${mode==='in'?'Sign in to your account':mode==='up'?'Create your account (invite only)':'Reset your password'}</div>
   <form id="f"><input type="email" id="em" placeholder="Email" aria-label="Email" required autocomplete="email">
@@ -144,7 +144,7 @@ async function loadData(){
   S.watch = new Set(watch.map(w => w.brand_id)); S.views = views.sort((a,b)=>a.name.localeCompare(b.name));
 }
 async function startApp(){
-  $app.innerHTML = '<div class="authwrap contours"><div class="auth"><div class="muted" role="status">Loading…</div></div></div>';
+  $app.innerHTML = '<div class="authwrap"><div class="auth"><div class="muted" role="status">Loading…</div></div></div>';
   const {data:prof} = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
   S.profile = prof;
   if (!prof) return shell('<p><b>No access yet</b></p><p class="small muted">Your account is not on the invite list. Ask the account admin to invite this email.</p><button class="link" id="out">Sign out</button>') || bindOut();
@@ -258,7 +258,7 @@ async function libraryView(){
     <label class="small"><input type="checkbox" id="grp" ${S.group?'checked':''}> Group duplicates</label>
     <button id="mt" class="${S.mode==='table'?'primary':''}">Table</button><button id="mg" class="${S.mode==='grid'?'primary':''}">Grid</button><button id="csv">Export CSV</button></div>
     ${parentStrip()}
-    ${rows.length ? list : `<div class="empty contours"><b>No ads match these filters</b><div class="muted">Try removing a filter or searching for something broader.</div><p><button id="clr2">Clear filters</button></p></div>`}
+    ${rows.length ? list : `<div class="empty"><b>No ads match these filters</b><div class="muted">Try removing a filter or searching for something broader.</div><p><button id="clr2">Clear filters</button></p></div>`}
     <div class="pager"><button id="prev" ${S.page?'':'disabled'}>‹ Prev</button><span class="small">Page ${S.page+1} of ${pages}</span><button id="next" ${S.page<pages-1?'':'disabled'}>Next ›</button></div>
   </section>${sel?'<aside class="detailp" id="det" tabindex="-1" aria-label="Ad details"></aside>':''}</div>`;
   const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
