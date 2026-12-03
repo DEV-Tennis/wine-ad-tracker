@@ -12,10 +12,7 @@ const starsOf = m => m >= 4.5 ? 5 : m >= 3.75 ? 4 : m >= 2.75 ? 3 : m >= 2 ? 2 :
 const starHtml = n => n ? `<span class="stars" role="img" aria-label="${n} of 5 stars">${'★'.repeat(n)}<span class="off">${'★'.repeat(5-n)}</span></span>` : '<span class="muted" aria-label="Not graded">–</span>';
 const typePills = a => (a.ad_types||[]).map(t => `<span class="pill t-${t}">${esc(TYPES[t]||t)}</span>`).join('');
 const lastSeen = a => (a.seen_dates||[]).slice(-1)[0] || a.start_date || '';
-const INI_COLORS = ['#7a1f3d','#3b5b92','#2f7d5b','#a8631b','#6b4b8a','#2f6f7a','#8a3b3b','#5b6b2f'];
-function initials(n){ const w = String(n||'').replace(/^the\s+/i,'').split(/[\s&.-]+/).filter(Boolean); return ((w[0]||'?')[0] + (w[1]?.[0]||'')).toUpperCase(); }
-function bn(id){ const n = brandName(id); let h = 0; for (const c of n) h = (h*31 + c.charCodeAt(0)) >>> 0;
-  return `<span class="bn"><span class="ini" style="background:${INI_COLORS[h % INI_COLORS.length]}">${esc(initials(n))}</span><span class="brandname">${esc(n)}</span></span>`; }
+function bn(id){ return `<span class="bn"><span class="brandname">${esc(brandName(id))}</span></span>`; }
 const fmtDate = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '–';
 const userInitials = e => { const p = String(e||'?').split('@')[0].split(/[._-]+/).filter(Boolean); return ((p[0]||'?')[0] + (p[1]?.[0] || p[0]?.[1] || '')).toUpperCase(); };
 const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';

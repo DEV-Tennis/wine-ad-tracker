@@ -64,8 +64,8 @@ tr.row{cursor:pointer}tr.row:hover td{background:var(--hover)}tr.sel td{backgrou
 .pager{display:flex;gap:10px;align-items:center;margin:10px 0}
 kbd{background:var(--pill);border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
 /* brand name + initials */
-.bn{display:flex;align-items:center;gap:8px}.bn .brandname{font-size:17px;font-weight:600;line-height:1.1}
-.ini{flex:none;width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font:600 12px -apple-system,sans-serif;color:#fff;letter-spacing:.02em}
+/* brand name */
+.bn .brandname{font-size:17px;font-weight:600;line-height:1.15}
 /* grid cards */
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
 .gcard{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;cursor:pointer;transition:transform .15s ease,box-shadow .15s ease}
