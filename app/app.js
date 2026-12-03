@@ -182,6 +182,11 @@ function render(){
   ({library:libraryView, brands:brandsView, dashboard:dashView, account:accountView, admin:adminView})[S.view]();
 }
 async function libraryView(){
+  // keep scroll positions when only the selection changes; jump to top when the list itself changes
+  const sig = JSON.stringify([S.f, S.page, S.mode, S.sort, S.group]), same = sig === S.lastSig; S.lastSig = sig;
+  const keep = {main: document.querySelector('.layout .main')?.scrollTop || 0, side: document.querySelector('.layout .side')?.scrollTop || 0,
+    det: (S.lastSel === S.sel) ? (document.querySelector('.layout .detailp')?.scrollTop || 0) : 0};
+  S.lastSel = S.sel;
   const rows = visibleRows(), pages = Math.max(1, Math.ceil(rows.length/(S.mode==='grid'?36:PAGE))), PG = S.mode==='grid'?36:PAGE; S.page = Math.min(S.page, pages-1);
   const slice = rows.slice(S.page*PG, S.page*PG+PG);
   const f = S.f, sel = S.sel && S.ads.find(a => a.id === S.sel);
@@ -232,12 +237,19 @@ async function libraryView(){
   on('clr','click', () => { S.f = EMPTY_F(); S.page = 0; libraryView(); });
   on('prev','click', () => { S.page--; libraryView(); }); on('next','click', () => { S.page++; libraryView(); });
   body.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => { const k = th.dataset.sort; if (!k) return; S.sort = {k, dir: S.sort.k===k ? -S.sort.dir : -1}; libraryView(); });
-  body.querySelectorAll('[data-id]').forEach(el => { if (el.dataset.id) el.onclick = () => { S.sel = el.dataset.id; libraryView(); }; });
+  body.querySelectorAll('[data-id]').forEach(el => { if (el.dataset.id) el.onclick = () => { const m = body.querySelector('.main').getBoundingClientRect(); S.anchor = {id: el.dataset.id, off: el.getBoundingClientRect().top - m.top}; S.sel = el.dataset.id; libraryView(); }; });
   body.querySelectorAll('[data-view]').forEach(el => el.onclick = e => { if (e.target.dataset.del) return; const v = S.views.find(x => x.id === el.dataset.view); S.f = {...EMPTY_F(), ...v.filters}; S.page = 0; libraryView(); });
   body.querySelectorAll('[data-del]').forEach(el => el.onclick = async () => { await sb.from('saved_views').delete().eq('id', el.dataset.del); S.views = S.views.filter(v => v.id !== el.dataset.del); libraryView(); });
   on('vsave','click', async () => { const name = document.getElementById('vname').value.trim(); if (!name) return;
     const {data, error} = await sb.from('saved_views').insert({name, filters:{...S.f}}).select().single(); if (error) return alert(error.message); S.views.push(data); libraryView(); });
-  if (sel) detailPanel(sel);
+  const mainEl = body.querySelector('.main'), sideEl = body.querySelector('.side');
+  if (same) { mainEl.scrollTop = keep.main; }
+  sideEl.scrollTop = keep.side;
+  // the grid reflows when the panel opens or closes; keep the clicked card at the same place on screen
+  const A = S.anchor, anc = A && body.querySelector(`[data-id="${A.id}"]`); S.anchor = null;
+  if (anc && same) mainEl.scrollTop += anc.getBoundingClientRect().top - mainEl.getBoundingClientRect().top - A.off;
+  else body.querySelector('.sel')?.scrollIntoView({block:'nearest'});
+  if (sel) detailPanel(sel).then(() => { const d = document.getElementById('det'); if (d) d.scrollTop = keep.det; });
   paintImages(body);
   await signUrls(slice);
   paintImages(body);
@@ -276,7 +288,7 @@ async function detailPanel(a){
   <div class="card"><b>My tags</b><div id="mytags">${mine.map(t=>`<span class="pill">${esc(t)} <button class="link" data-rt="${esc(t)}">×</button></span>`).join('')}</div>
     <input id="newtag" placeholder="Add a tag and press Enter" style="width:100%;margin-top:6px"></div>`;
   paintImages(el);
-  document.getElementById('close').onclick = () => { S.sel = null; libraryView(); };
+  document.getElementById('close').onclick = () => { const c = document.querySelector(`[data-id="${S.sel}"]`), m = document.querySelector('.layout .main'); if (c) S.anchor = {id: S.sel, off: c.getBoundingClientRect().top - m.getBoundingClientRect().top}; S.sel = null; libraryView(); };
   document.getElementById('watch').onclick = () => toggleWatch(a.brand_id);
   let draft = {...g};
   const saveGrade = async () => {
