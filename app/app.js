@@ -9,11 +9,27 @@ const EMPTY_F = () => ({q:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch
 
 // ---------- helpers ----------
 const starsOf = m => m >= 4.5 ? 5 : m >= 3.75 ? 4 : m >= 2.75 ? 3 : m >= 2 ? 2 : 1;
-const starHtml = n => n ? `<span class="stars">${'★'.repeat(n)}<span class="off">${'★'.repeat(5-n)}</span></span>` : '<span class="muted">–</span>';
+const starHtml = n => n ? `<span class="stars" role="img" aria-label="${n} of 5 stars">${'★'.repeat(n)}<span class="off">${'★'.repeat(5-n)}</span></span>` : '<span class="muted" aria-label="Not graded">–</span>';
 const typePills = a => (a.ad_types||[]).map(t => `<span class="pill t-${t}">${esc(TYPES[t]||t)}</span>`).join('');
 const lastSeen = a => (a.seen_dates||[]).slice(-1)[0] || a.start_date || '';
+const INI_COLORS = ['#7a1f3d','#3b5b92','#2f7d5b','#a8631b','#6b4b8a','#2f6f7a','#8a3b3b','#5b6b2f'];
+function initials(n){ const w = String(n||'').replace(/^the\s+/i,'').split(/[\s&.-]+/).filter(Boolean); return ((w[0]||'?')[0] + (w[1]?.[0]||'')).toUpperCase(); }
+function bn(id){ const n = brandName(id); let h = 0; for (const c of n) h = (h*31 + c.charCodeAt(0)) >>> 0;
+  return `<span class="bn"><span class="ini" style="background:${INI_COLORS[h % INI_COLORS.length]}">${esc(initials(n))}</span><span class="brandname">${esc(n)}</span></span>`; }
+const fmtDate = d => d ? new Date(d + 'T00:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric', year:'numeric'}) : '–';
+const userInitials = e => { const p = String(e||'?').split('@')[0].split(/[._-]+/).filter(Boolean); return ((p[0]||'?')[0] + (p[1]?.[0] || p[0]?.[1] || '')).toUpperCase(); };
+const theme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+function setTheme(t){ document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch(e){} }
 const hl = a => (a.headline||'').trim() || (a.body||'').trim().split(/\n/)[0].slice(0,90) || '(no copy)';
 const brandName = id => S.bmap[id]?.name || '';
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// independent = the parent company is just the winery itself (one brand, same or near-same name)
+function isIndependent(pid){
+  const p = S.pmap[pid]; if (!p) return false;
+  const bs = S.brands.filter(b => b.parent_id === pid); if (bs.length !== 1) return false;
+  const a = norm(p.name), b = norm(bs[0].name); return a === b || a.startsWith(b) || b.startsWith(a);
+}
+const parentLabel = bid => { const pid = S.bmap[bid]?.parent_id; return !pid ? 'Independent' : isIndependent(pid) ? 'Independent' : (S.pmap[pid]?.name || ''); };
 const parentName = bid => S.pmap[S.bmap[bid]?.parent_id]?.name || '';
 const firstSeen = a => [...(a.seen_dates||[]), a.start_date].filter(Boolean).sort()[0] || '';
 const daysRun = a => { const st = a.start_date || firstSeen(a); if (!st) return null;
@@ -50,12 +66,12 @@ async function boot(){
   return enrollScreen(true);
 }
 function bindOut(){ const b = document.getElementById('out'); if (b) b.onclick = async () => { await sb.auth.signOut(); boot(); }; }
-function shell(inner){ $app.innerHTML = `<div class="auth"><h1>Wine Ad Tracker</h1>${inner}</div>`; }
+function shell(inner){ $app.innerHTML = `<div class="authwrap contours"><div class="auth"><h1>Wine Ad Tracker</h1>${inner}</div></div>`; }
 function authScreen(mode='in'){
   shell(`<div class="muted">${mode==='in'?'Sign in to your account':mode==='up'?'Create your account (invite only)':'Reset your password'}</div>
-  <form id="f"><input type="email" id="em" placeholder="Email" required autocomplete="email">
-  ${mode==='reset'?'':'<input type="password" id="pw" placeholder="Password (min 10 characters)" minlength="10" required autocomplete="'+(mode==='in'?'current':'new')+'-password">'}
-  <button class="primary">${mode==='in'?'Sign in':mode==='up'?'Create account':'Send reset link'}</button><div class="err" id="err"></div></form>
+  <form id="f"><input type="email" id="em" placeholder="Email" aria-label="Email" required autocomplete="email">
+  ${mode==='reset'?'':'<input type="password" id="pw" placeholder="Password (min 10 characters)" aria-label="Password, at least 10 characters" minlength="10" required autocomplete="'+(mode==='in'?'current':'new')+'-password">'}
+  <button class="primary">${mode==='in'?'Sign in':mode==='up'?'Create account':'Send reset link'}</button><div class="err" id="err" role="alert"></div></form>
   <div class="small">${mode==='in'?'<button class="link" id="a1">Create account</button> · <button class="link" id="a2">Forgot password?</button>':'<button class="link" id="a1">Back to sign in</button>'}</div>`);
   document.getElementById('a1').onclick = () => authScreen(mode==='in'?'up':'in');
   if (mode==='in') document.getElementById('a2').onclick = () => authScreen('reset');
@@ -82,8 +98,8 @@ async function enrollScreen(required){
   const {data, error} = await sb.auth.mfa.enroll({factorType:'totp', friendlyName:'Authenticator '+new Date().toISOString().slice(0,10)});
   if (error) return shell(`<div class="err">${esc(error.message)}</div>`);
   shell(`<p><b>Set up two-factor authentication</b></p><p class="small muted">Scan this code with Google Authenticator, 1Password or Authy, then enter the 6-digit code.${required?' 2FA is required for every account.':''}</p>
-  <img class="qr" src="${qrSrc(data.totp.qr_code)}" alt="QR code"><div class="small muted">Can't scan? Secret: <code>${esc(data.totp.secret)}</code></div>
-  <form id="f"><input id="code" inputmode="numeric" maxlength="6" placeholder="123456" required autofocus><button class="primary">Verify</button><div class="err" id="err"></div></form>
+  <img class="qr" src="${qrSrc(data.totp.qr_code)}" alt="QR code to scan with your authenticator app"><div class="small muted">Can't scan? Secret: <code>${esc(data.totp.secret)}</code></div>
+  <form id="f"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" aria-label="6-digit authentication code" required autofocus><button class="primary">Verify</button><div class="err" id="err" role="alert"></div></form>
   ${required?'<button class="link" id="out">Sign out</button>':''}`);
   if (required) document.getElementById('out').onclick = async () => { await sb.auth.signOut(); boot(); };
   document.getElementById('f').onsubmit = async ev => {
@@ -97,7 +113,7 @@ async function challengeScreen(){
   const {data:fs} = await sb.auth.mfa.listFactors();
   const f = fs.totp[0];
   shell(`<p><b>Two-factor code</b></p><p class="small muted">Enter the 6-digit code from your authenticator app.</p>
-  <form id="f"><input id="code" inputmode="numeric" maxlength="6" placeholder="123456" required autofocus><button class="primary">Verify</button><div class="err" id="err"></div></form>
+  <form id="f"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" aria-label="6-digit authentication code" required autofocus><button class="primary">Verify</button><div class="err" id="err" role="alert"></div></form>
   <button class="link" id="out">Sign out</button><p class="small muted">Lost your device? Use a second enrolled device, or ask the account admin to reset your 2FA.</p>`);
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); boot(); };
   document.getElementById('f').onsubmit = async ev => {
@@ -109,7 +125,7 @@ async function challengeScreen(){
 }
 sb.auth.onAuthStateChange(ev => { if (ev === 'PASSWORD_RECOVERY') recoveryScreen(); });
 function recoveryScreen(){
-  shell(`<p><b>Choose a new password</b></p><form id="f"><input type="password" id="pw" minlength="10" required placeholder="New password"><button class="primary">Save</button><div class="err" id="err"></div></form>`);
+  shell(`<p><b>Choose a new password</b></p><form id="f"><input type="password" id="pw" minlength="10" required placeholder="New password" aria-label="New password"><button class="primary">Save</button><div class="err" id="err" role="alert"></div></form>`);
   document.getElementById('f').onsubmit = async ev => { ev.preventDefault(); const {error} = await sb.auth.updateUser({password:pw.value}); if (error) return fail(err, error); boot(); };
 }
 
@@ -128,7 +144,7 @@ async function loadData(){
   S.watch = new Set(watch.map(w => w.brand_id)); S.views = views.sort((a,b)=>a.name.localeCompare(b.name));
 }
 async function startApp(){
-  $app.innerHTML = '<div class="auth"><div class="muted">Loading…</div></div>';
+  $app.innerHTML = '<div class="authwrap contours"><div class="auth"><div class="muted" role="status">Loading…</div></div></div>';
   const {data:prof} = await sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle();
   S.profile = prof;
   if (!prof) return shell('<p><b>No access yet</b></p><p class="small muted">Your account is not on the invite list. Ask the account admin to invite this email.</p><button class="link" id="out">Sign out</button>') || bindOut();
@@ -175,10 +191,28 @@ function paintImages(root){
 
 // ---------- render ----------
 function render(){
-  const nav = [['library','Library'],['brands','Brands'],['dashboard','Dashboard'],['account','Account']]; if (S.profile?.role === 'admin') nav.push(['admin','Admin']);
-  $app.innerHTML = `<div class="topbar"><h1>Wine Ad Tracker</h1><nav>${nav.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}">${l}</button>`).join('')}</nav><div class="spacer"></div><span class="small">${esc(S.user.email)}</span><button id="so">Sign out</button></div><div id="body"></div>`;
+  const nav = [['library','Library'],['brands','Brands'],['dashboard','Dashboard']]; if (S.profile?.role === 'admin') nav.push(['admin','Admin']);
+  const latest = S.ads.flatMap(a => a.seen_dates || []).sort().pop();
+  const brandsWithAds = new Set(S.ads.map(a => a.brand_id)).size;
+  $app.innerHTML = `<a class="skip" href="#body">Skip to content</a><header class="topbar"><h1 class="logo">Wine Ad Tracker<span class="beta">Beta</span></h1><nav aria-label="Main">${nav.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}" ${S.view===k?'aria-current="page"':''}>${l}</button>`).join('')}</nav><div class="spacer"></div>
+    <span class="upd" title="Date of the most recent ad sighting">Last updated ${esc(fmtDate(latest))}</span>
+    <a class="tb" href="mailto:brendan@digitalmarketingwine.com?subject=Wine%20Ad%20Tracker%20feedback">Send feedback</a>
+    <button id="tt" aria-label="${theme()==='dark'?'Switch to light mode':'Switch to dark mode'}" title="Toggle dark mode">${theme()==='dark'?'☀':'☾'}</button>
+    <button id="av" class="avatar" aria-label="Account menu for ${esc(S.user.email)}" aria-haspopup="menu" title="${esc(S.user.email)}">${esc(userInitials(S.user.email))}</button></header>
+    <main id="body" tabindex="-1"></main>
+    <footer class="foot" aria-label="Site footer"><a href="https://digitalmarketingwine.com" target="_blank" rel="noopener noreferrer">A DigitalMarketingWine.com project</a><span>·</span><span>${pl(S.ads.length,'ad','ads')} · ${pl(brandsWithAds,'brand','brands')} · Source: Meta Ad Library</span><span>·</span>
+      <a href="privacy.html" target="_blank">Privacy</a><a href="terms.html" target="_blank">Terms</a><a href="contact.html" target="_blank">Contact</a><span class="note">Ads are shown for research and analysis.</span></footer>`;
   document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { S.view = b.dataset.v; render(); });
-  document.getElementById('so').onclick = async () => { await sb.auth.signOut(); S.user = null; boot(); };
+  document.getElementById('tt').onclick = () => { setTheme(theme()==='dark'?'light':'dark'); render(); };
+  document.getElementById('av').onclick = e => { e.stopPropagation(); const old = document.querySelector('.menu'); if (old) return old.remove();
+    const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role','menu'); e.currentTarget.setAttribute('aria-expanded','true');
+    m.innerHTML = `<div class="who">${esc(S.user.email)}${S.profile?.role?` · ${esc(S.profile.role)}`:''}</div><button id="m-acc" role="menuitem">Account &amp; 2FA</button><button id="m-so" role="menuitem">Sign out</button>`;
+    document.querySelector('.topbar').appendChild(m);
+    document.getElementById('m-acc').focus();
+    m.onkeydown = ev => { if (ev.key === 'Escape') { m.remove(); document.getElementById('av')?.focus(); } };
+    document.getElementById('m-acc').onclick = () => { S.view = 'account'; render(); };
+    document.getElementById('m-so').onclick = async () => { await sb.auth.signOut(); S.user = null; boot(); }; };
+document.title = ({library:'Library',brands:'Brands',dashboard:'Dashboard',account:'Account',admin:'Admin'})[S.view] + ' · Wine Ad Tracker';
   ({library:libraryView, brands:brandsView, dashboard:dashView, account:accountView, admin:adminView})[S.view]();
 }
 async function libraryView(){
@@ -197,16 +231,16 @@ async function libraryView(){
   const run = a => { const d = daysRun(a); return d == null ? '' : `${d} day${d===1?'':'s'}`; };
   const body = document.getElementById('body');
   const list = S.mode === 'grid'
-   ? `<div class="grid">${slice.map(a=>`<div class="gcard ${a.id===S.sel?'sel':''}" data-id="${a.id}">${img(a,'gimg')}<div class="gbody"><div class="small muted">${esc(parentName(a.brand_id))}</div><b>${esc(brandName(a.brand_id))}</b> ${dup(a)}<div class="gh">${esc(hl(a))}</div><div>${typePills(a)}${promoPills(a)}</div><div class="small">${daysRun(a)>=30?`<span class="pill long">${daysRun(a)}d running</span> `:''}${starHtml(a.ai_stars)} ${S.grades[a.id]?.stars?'· mine '+starHtml(S.grades[a.id].stars):''}</div></div></div>`).join('')}</div>`
-   : `<table><thead><tr><th></th>${[['brand','Brand / parent'],['headline','Ad'],['','Type / promo'],['ai','AI'],['my','Mine'],['first','First seen'],['days','Run'],['date','Last seen']].map(([k,l])=>`<th data-sort="${k}">${l}${S.sort.k===k?(S.sort.dir>0?' ▲':' ▼'):''}</th>`).join('')}</tr></thead>
-    <tbody>${slice.map(a=>`<tr class="row ${a.id===S.sel?'sel':''}" data-id="${a.id}"><td>${img(a,'thumb')}</td>
-      <td><b>${esc(brandName(a.brand_id))}</b>${S.watch.has(a.brand_id)?' ★':''}<div class="small muted">${esc(parentName(a.brand_id))}</div></td>
+   ? `<div class="grid">${slice.map(a=>`<div class="gcard k-${(a.ad_types||[])[0]||''} ${a.id===S.sel?'sel':''}" data-id="${a.id}" tabindex="0" role="button" aria-pressed="${a.id===S.sel}" aria-label="${esc(brandName(a.brand_id)+': '+hl(a))}">${img(a,'gimg')}<div class="gbody"><div class="small muted">${esc(parentLabel(a.brand_id))}</div>${bn(a.brand_id)} ${dup(a)}<div class="gh">${esc(hl(a))}</div><div>${typePills(a)}${promoPills(a)}</div><div class="small">${daysRun(a)>=30?`<span class="pill long">${daysRun(a)}d running</span> `:''}${starHtml(a.ai_stars)} ${S.grades[a.id]?.stars?'· mine '+starHtml(S.grades[a.id].stars):''}</div></div></div>`).join('')}</div>`
+   : `<table><caption class="sr-only">Ads. Select a row for details; column headers sort the list.</caption><thead><tr><th scope="col"><span class="sr-only">Creative</span></th>${[['brand','Brand / parent'],['headline','Ad'],['','Type / promo'],['ai','AI'],['my','Mine'],['first','First seen'],['days','Run'],['date','Last seen']].map(([k,l])=>k?`<th data-sort="${k}" tabindex="0" scope="col" aria-sort="${S.sort.k===k?(S.sort.dir>0?'ascending':'descending'):'none'}">${l}${S.sort.k===k?(S.sort.dir>0?' ▲':' ▼'):''}</th>`:`<th scope="col">${l}</th>`).join('')}</tr></thead>
+    <tbody>${slice.map(a=>`<tr class="row ${a.id===S.sel?'sel':''}" data-id="${a.id}" tabindex="0" aria-selected="${a.id===S.sel}"><td>${img(a,'thumb')}</td>
+      <td>${bn(a.brand_id)}${S.watch.has(a.brand_id)?' ★':''}<div class="small muted">${esc(parentLabel(a.brand_id))}</div></td>
       <td><b>${esc(hl(a))}</b> ${dup(a)}<div class="clip small muted">${esc(a.body||'')}</div><div>${(a.tags||[]).slice(0,4).map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div></td>
       <td>${typePills(a)}<div>${promoPills(a)}</div></td><td>${starHtml(a.ai_stars)}</td><td>${starHtml(S.grades[a.id]?.stars)}</td>
       <td class="small nowrap">${esc(firstSeen(a))}</td><td class="small nowrap ${daysRun(a)>=30?'long':''}">${esc(run(a))}${daysRun(a)>=30?' 🔥':''}<div class="muted">${esc(a.status||'')}</div></td><td class="small nowrap">${esc(lastSeen(a))}</td></tr>`).join('')}</tbody></table>`;
   body.innerHTML = `<div class="layout ${sel?'detail':''}">
-  <aside class="side"><input type="search" id="q" placeholder="Search ( / )" value="${esc(f.q)}">
-    <h3>Filters</h3>
+  <aside class="side" aria-label="Filters"><input type="search" id="q" aria-label="Search ads" placeholder="Search ( / )" value="${esc(f.q)}">
+    <h2 class="sh">Filters</h2>
     <label>Parent company<select id="fparent">${opt('','All parent companies',f.parent)}${S.parents.filter(p=>S.brands.some(b=>b.parent_id===p.id)).map(p=>opt(p.id,p.name,f.parent)).join('')}</select></label>
     <label>Brand<select id="fbrand">${opt('','All brands',f.brand)}${brandOpts}</select></label>
     <label>Ad type<select id="ftype">${opt('','All types',f.type)}${Object.entries(TYPES).map(([k,l])=>opt(k,l,f.type)).join('')}</select></label>
@@ -216,17 +250,17 @@ async function libraryView(){
     <label>My grade<select id="fmy">${opt('','Any',f.my)}${opt('none','Not yet graded',f.my)}${[5,4,3,2].map(n=>opt(n,n+'★ and up',f.my)).join('')}</select></label>
     <label><input type="checkbox" id="fwatch" ${f.watch?'checked':''}> Watched brands only</label>
     <button id="clr" class="link">Clear filters</button>
-    <h3>Saved views</h3>${S.views.map(v=>`<div class="view-item" data-view="${v.id}"><span>${esc(v.name)}</span><button class="link" data-del="${v.id}" title="Delete">×</button></div>`).join('')||'<div class="small muted">None yet</div>'}
-    <div style="margin-top:8px"><input type="text" id="vname" placeholder="Name this view"><button id="vsave" style="margin-top:4px">Save current filters</button></div>
+    <h2 class="sh">Saved views</h2>${S.views.map(v=>`<div class="view-item" data-view="${v.id}"><span>${esc(v.name)}</span><button class="link" data-del="${v.id}" aria-label="Delete view ${esc(v.name)}">×</button></div>`).join('')||'<div class="small muted">None yet</div>'}
+    <div style="margin-top:8px"><input type="text" id="vname" placeholder="Name this view" aria-label="Name for this view"><button id="vsave" style="margin-top:4px">Save current filters</button></div>
     <p class="small muted" style="margin-top:18px"><kbd>j</kbd>/<kbd>k</kbd> next/prev · <kbd>1</kbd>-<kbd>5</kbd> grade · <kbd>w</kbd> watch brand · <kbd>/</kbd> search · <kbd>Esc</kbd> close</p>
   </aside>
-  <section class="main"><div class="row" style="margin-bottom:8px"><span class="small muted">${rows.length} ${S.group?'unique creatives':'ads'}${S.group?` (${filtered().length} ads)`:''}</span><span class="spacer"></span>
+  <section class="main" aria-label="Ads"><div class="row" style="margin-bottom:8px"><span class="small muted" aria-live="polite">${S.group?pl(rows.length,'unique creative','unique creatives'):pl(rows.length,'ad','ads')}${S.group?` (${pl(filtered().length,'ad','ads')})`:''}</span><span class="spacer"></span>
     <label class="small"><input type="checkbox" id="grp" ${S.group?'checked':''}> Group duplicates</label>
     <button id="mt" class="${S.mode==='table'?'primary':''}">Table</button><button id="mg" class="${S.mode==='grid'?'primary':''}">Grid</button><button id="csv">Export CSV</button></div>
     ${parentStrip()}
-    ${list}
+    ${rows.length ? list : `<div class="empty contours"><b>No ads match these filters</b><div class="muted">Try removing a filter or searching for something broader.</div><p><button id="clr2">Clear filters</button></p></div>`}
     <div class="pager"><button id="prev" ${S.page?'':'disabled'}>‹ Prev</button><span class="small">Page ${S.page+1} of ${pages}</span><button id="next" ${S.page<pages-1?'':'disabled'}>Next ›</button></div>
-  </section>${sel?'<aside class="detailp" id="det"></aside>':''}</div>`;
+  </section>${sel?'<aside class="detailp" id="det" tabindex="-1" aria-label="Ad details"></aside>':''}</div>`;
   const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
   on('q','input', e => { f.q = e.target.value; S.page = 0; clearTimeout(S.qt); S.qt = setTimeout(() => { libraryView().then(()=>{const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99);}); }, 250); });
   for (const [id,key] of [['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; libraryView(); });
@@ -235,9 +269,11 @@ async function libraryView(){
   on('mt','click', () => { S.mode = 'table'; S.page = 0; libraryView(); }); on('mg','click', () => { S.mode = 'grid'; S.page = 0; libraryView(); });
   on('csv','click', exportCsv);
   on('clr','click', () => { S.f = EMPTY_F(); S.page = 0; libraryView(); });
+  document.getElementById('clr2')?.addEventListener('click', () => { S.f = EMPTY_F(); S.page = 0; libraryView(); });
   on('prev','click', () => { S.page--; libraryView(); }); on('next','click', () => { S.page++; libraryView(); });
-  body.querySelectorAll('[data-sort]').forEach(th => th.onclick = () => { const k = th.dataset.sort; if (!k) return; S.sort = {k, dir: S.sort.k===k ? -S.sort.dir : -1}; libraryView(); });
-  body.querySelectorAll('[data-id]').forEach(el => { if (el.dataset.id) el.onclick = () => { const m = body.querySelector('.main').getBoundingClientRect(); S.anchor = {id: el.dataset.id, off: el.getBoundingClientRect().top - m.top}; S.sel = el.dataset.id; libraryView(); }; });
+  body.querySelectorAll('[data-sort]').forEach(th => { th.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); th.click(); } }; th.onclick = () => { const k = th.dataset.sort; if (!k) return; S.sort = {k, dir: S.sort.k===k ? -S.sort.dir : -1}; libraryView(); }; });
+  body.querySelectorAll('[data-id]').forEach(el => { if (el.dataset.id) el.onclick = () => { const m = body.querySelector('.main').getBoundingClientRect(); S.anchor = {id: el.dataset.id, off: el.getBoundingClientRect().top - m.top}; S.sel = el.dataset.id; S.focusPanel = true; libraryView(); };
+    el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } }; });
   body.querySelectorAll('[data-view]').forEach(el => el.onclick = e => { if (e.target.dataset.del) return; const v = S.views.find(x => x.id === el.dataset.view); S.f = {...EMPTY_F(), ...v.filters}; S.page = 0; libraryView(); });
   body.querySelectorAll('[data-del]').forEach(el => el.onclick = async () => { await sb.from('saved_views').delete().eq('id', el.dataset.del); S.views = S.views.filter(v => v.id !== el.dataset.del); libraryView(); });
   on('vsave','click', async () => { const name = document.getElementById('vname').value.trim(); if (!name) return;
@@ -249,7 +285,9 @@ async function libraryView(){
   const A = S.anchor, anc = A && body.querySelector(`[data-id="${A.id}"]`); S.anchor = null;
   if (anc && same) mainEl.scrollTop += anc.getBoundingClientRect().top - mainEl.getBoundingClientRect().top - A.off;
   else body.querySelector('.sel')?.scrollIntoView({block:'nearest'});
-  if (sel) detailPanel(sel).then(() => { const d = document.getElementById('det'); if (d) d.scrollTop = keep.det; });
+  if (sel) detailPanel(sel).then(() => { const d = document.getElementById('det'); if (!d) return; d.scrollTop = keep.det; if (S.focusPanel) { d.focus({preventScroll:true}); } S.focusPanel = false; });
+  else if (S.refocus) { body.querySelector(`[data-id="${S.refocus}"]`)?.focus({preventScroll:true}); }
+  S.refocus = null;
   paintImages(body);
   await signUrls(slice);
   paintImages(body);
@@ -260,7 +298,7 @@ function parentStrip(){
   const ads = S.ads.filter(a => ids.has(a.brand_id)), act = ads.filter(a => a.status === 'Active');
   const t = k => ads.filter(a => (a.ad_types||[]).includes(k)).length, g = ads.filter(a => a.ai_stars), avg = g.length ? (g.reduce((x,a)=>x+a.ai_stars,0)/g.length).toFixed(1) : '–';
   const long = act.filter(a => daysRun(a) >= 30).length;
-  return `<div class="stats strip"><div class="stat"><b>${esc(S.pmap[S.f.parent]?.name||'')}</b>${ids.size} brands</div><div class="stat"><b>${act.length}</b>active of ${ads.length} ads</div>
+  return `<div class="stats strip"><div class="stat"><b>${esc(S.pmap[S.f.parent]?.name||'')}</b>${isIndependent(S.f.parent)?'Independent winery':pl(ids.size,'brand','brands')}</div><div class="stat"><b>${act.length}</b>active of ${pl(ads.length,'ad','ads')}</div>
   <div class="stat"><b>${t('brand')} / ${t('tasting')} / ${t('ecom')}</b>brand / tasting room / ecommerce</div><div class="stat"><b>${avg}★</b>avg AI grade</div><div class="stat"><b>${long}</b>active 30+ days</div></div>`;
 }
 function exportCsv(){
@@ -273,22 +311,22 @@ function exportCsv(){
 async function detailPanel(a){
   const el = document.getElementById('det'), g = S.grades[a.id] || {}, mine = S.utags[a.id] || [];
   await signUrls([a]);
-  const imgs = (a.creative_paths||[]).slice(0,1).map(p => `<img data-p="${esc(p)}" alt="Ad creative">`).join('');
+  const imgs = (a.creative_paths||[]).slice(0,1).map(p => `<img data-p="${esc(p)}" alt="Ad creative: ${esc(hl(a))}">`).join('');
   const rub = ['hook','visual','offer','brand'];
-  el.innerHTML = `<div class="small muted">${esc(parentName(a.brand_id))}</div><div class="row"><b>${esc(brandName(a.brand_id))}</b> <button class="link" id="watch">${S.watch.has(a.brand_id)?'★ Watching':'☆ Watch brand'}</button> <button class="link" id="close" style="float:right">Close ✕</button></div>
+  el.innerHTML = `<div class="small muted">${esc(parentLabel(a.brand_id))}</div><div class="row">${bn(a.brand_id)} <button class="link" id="watch">${S.watch.has(a.brand_id)?'★ Watching':'☆ Watch brand'}</button> <button class="link" id="close" style="float:right" aria-label="Close ad details">Close ✕</button></div>
   ${imgs}<div class="card"><b>My grade</b> ${starHtml(g.stars)}
-    <div class="rubric" style="margin-top:8px">${rub.map(r=>`<span class="small">${r[0].toUpperCase()+r.slice(1)}</span><select data-r="${r}"><option value="">–</option>${[1,2,3,4,5].map(n=>`<option ${g[r]===n?'selected':''}>${n}</option>`).join('')}</select>`).join('')}
-    <span class="small">Overall</span><span class="starpick">${[1,2,3,4,5].map(n=>`<button data-s="${n}" class="${g.stars>=n?'on':''}">★</button>`).join('')}</span></div>
-    <textarea id="note" rows="3" placeholder="My notes" style="width:100%;margin-top:8px">${esc(g.note||'')}</textarea><button id="gsave" class="primary" style="margin-top:6px">Save grade</button></div>
+    <div class="rubric" style="margin-top:8px">${rub.map(r=>`<span class="small">${r[0].toUpperCase()+r.slice(1)}</span><select data-r="${r}" aria-label="My ${r} score"><option value="">–</option>${[1,2,3,4,5].map(n=>`<option ${g[r]===n?'selected':''}>${n}</option>`).join('')}</select>`).join('')}
+    <span class="small">Overall</span><span class="starpick">${[1,2,3,4,5].map(n=>`<button data-s="${n}" class="${g.stars>=n?'on':''}" aria-label="${n} star${n>1?'s':''}" aria-pressed="${g.stars===n}">★</button>`).join('')}</span></div>
+    <textarea id="note" rows="3" placeholder="My notes" aria-label="My notes" style="width:100%;margin-top:8px">${esc(g.note||'')}</textarea><button id="gsave" class="primary" style="margin-top:6px">Save grade</button></div>
   <div>${typePills(a)}${promoPills(a)}${(a.tags||[]).map(t=>`<span class="pill">${esc(t)}</span>`).join('')}</div>
-  <h3 style="margin:8px 0 2px">${esc(hl(a))}</h3><p style="white-space:pre-wrap">${esc(a.body||'')}</p>
-  <p class="small muted">${esc(a.cta||'')}${a.landing_url?` · <a href="${esc(a.landing_url)}" target="_blank" rel="noopener noreferrer">${esc(a.landing_page_type||'Landing page')}</a>`:''}${a.library_url?` · <a href="${esc(a.library_url)}" target="_blank" rel="noopener noreferrer">Meta Ad Library</a>`:''}<br>${esc(a.format||'')} · ${esc((a.platforms||[]).join(', '))} · ${esc(a.status||'')} · first seen ${esc(firstSeen(a))}${daysRun(a)!=null?' · running '+daysRun(a)+' days':''}<br>seen ${esc((a.seen_dates||[]).join(', '))}</p>
+  <h2 style="margin:8px 0 2px;font-size:18px">${esc(hl(a))}</h2><p style="white-space:pre-wrap">${esc(a.body||'')}</p>
+  <p class="small muted">${esc(a.cta||'')}${a.landing_url?` · <a href="${esc(a.landing_url)}" target="_blank" rel="noopener noreferrer">${esc(a.landing_page_type||'Landing page')}</a>`:''}${a.library_url?` · <a href="${esc(a.library_url)}" target="_blank" rel="noopener noreferrer">Meta Ad Library</a>`:''}<br>${esc(a.format||'')} · ${esc((a.platforms||[]).join(', '))} · ${esc(a.status||'')} · first seen ${esc(firstSeen(a))}${daysRun(a)!=null?' · running '+pl(daysRun(a),'day','days'):''}<br>seen ${esc((a.seen_dates||[]).join(', '))}</p>
   ${(S.members.get(a.id)||[]).length>1?`<div class="card small"><b>${S.members.get(a.id).length} ads share this creative</b>${S.members.get(a.id).map(m=>`<div>${m.library_url?`<a href="${esc(m.library_url)}" target="_blank" rel="noopener noreferrer">${esc(m.library_id)}</a>`:'no library id'} · ${esc(m.status||'')} · first seen ${esc(firstSeen(m))}</div>`).join('')}</div>`:''}
   <div class="card"><b>AI grade</b> ${starHtml(a.ai_stars)}<div class="small muted">Hook ${a.ai_hook??'–'} · Visual ${a.ai_visual??'–'} · Offer ${a.ai_offer??'–'} · Brand ${a.ai_brand??'–'}</div><div class="small">${esc(a.ai_reason||'')}</div></div>
-  <div class="card"><b>My tags</b><div id="mytags">${mine.map(t=>`<span class="pill">${esc(t)} <button class="link" data-rt="${esc(t)}">×</button></span>`).join('')}</div>
-    <input id="newtag" placeholder="Add a tag and press Enter" style="width:100%;margin-top:6px"></div>`;
+  <div class="card"><b>My tags</b><div id="mytags">${mine.map(t=>`<span class="pill">${esc(t)} <button class="link" data-rt="${esc(t)}" aria-label="Remove tag ${esc(t)}">×</button></span>`).join('')}</div>
+    <input id="newtag" aria-label="Add a personal tag" placeholder="Add a tag and press Enter" style="width:100%;margin-top:6px"></div>`;
   paintImages(el);
-  document.getElementById('close').onclick = () => { const c = document.querySelector(`[data-id="${S.sel}"]`), m = document.querySelector('.layout .main'); if (c) S.anchor = {id: S.sel, off: c.getBoundingClientRect().top - m.getBoundingClientRect().top}; S.sel = null; libraryView(); };
+  document.getElementById('close').onclick = () => { const c = document.querySelector(`[data-id="${S.sel}"]`), m = document.querySelector('.layout .main'); if (c) S.anchor = {id: S.sel, off: c.getBoundingClientRect().top - m.getBoundingClientRect().top}; S.refocus = S.sel; S.sel = null; libraryView(); };
   document.getElementById('watch').onclick = () => toggleWatch(a.brand_id);
   let draft = {...g};
   const saveGrade = async () => {
@@ -315,8 +353,8 @@ async function toggleWatch(brandId){
 }
 function brandsView(){
   const counts = {}; S.ads.forEach(a => { const c = counts[a.brand_id] ||= {n:0, s:0, g:0}; c.n++; if (a.ai_stars) { c.s += a.ai_stars; c.g++; } });
-  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - 50px)"><table><thead><tr><th>Brand</th><th>Parent company</th><th>Ads</th><th>Avg AI grade</th><th>Watch</th></tr></thead><tbody>${S.brands.filter(b=>counts[b.id]).map(b => { const c = counts[b.id];
-    return `<tr><td><button class="link" data-b="${b.id}">${esc(b.name)}</button></td><td>${esc(parentName(b.id))}</td><td>${c.n}</td><td>${c.g?(c.s/c.g).toFixed(1):'–'}</td><td><button data-w="${b.id}">${S.watch.has(b.id)?'★ Watching':'☆ Watch'}</button></td></tr>`; }).join('')}</tbody></table></div>`;
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome))"><table><thead><tr><th>Brand</th><th>Parent company</th><th>Ads</th><th>Avg AI grade</th><th>Watch</th></tr></thead><tbody>${S.brands.filter(b=>counts[b.id]).map(b => { const c = counts[b.id];
+    return `<tr><td><button class="link" data-b="${b.id}">${bn(b.id)}</button></td><td>${esc(parentLabel(b.id))}</td><td>${c.n}</td><td>${c.g?(c.s/c.g).toFixed(1):'–'}</td><td><button data-w="${b.id}">${S.watch.has(b.id)?'★ Watching':'☆ Watch'}</button></td></tr>`; }).join('')}</tbody></table></div>`;
   document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => toggleWatch(b.dataset.w));
   document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), brand: b.dataset.b}; S.view = 'library'; S.page = 0; render(); });
 }
@@ -326,20 +364,20 @@ function dashView(){
   const byParent = S.parents.map(p => { const bids = new Set(S.brands.filter(b => b.parent_id === p.id).map(b => b.id)); const ads = S.ads.filter(a => bids.has(a.brand_id));
     const t = {}; ads.forEach(a => (a.ad_types||[]).forEach(x => t[x] = (t[x]||0)+1)); return {id:p.id, name:p.name, n:ads.length, nb:[...bids].filter(id => S.ads.some(a => a.brand_id===id)).length, t}; }).filter(p => p.n).sort((a,b) => b.n - a.n);
   const top = [...S.ads].filter(a=>a.ai_stars===5).slice(0,8);
-  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - 50px)"><div class="stats">
-  <div class="stat"><b>${S.ads.length}</b>ads tracked</div><div class="stat"><b>${S.brands.length}</b>brands</div>
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome))"><div class="stats">
+  <div class="stat"><b>${S.ads.length}</b>${S.ads.length===1?'ad':'ads'} tracked</div><div class="stat"><b>${S.brands.length}</b>${S.brands.length===1?'brand':'brands'}</div>
   ${Object.entries(TYPES).map(([k,l])=>`<div class="stat"><b>${n(k)}</b>${l}</div>`).join('')}
-  <div class="stat"><b>${graded}</b>graded by me</div><div class="stat"><b>${wAds.length}</b>ads from watched brands</div></div>
+  <div class="stat"><b>${graded}</b>graded by me</div><div class="stat"><b>${wAds.length}</b>${wAds.length===1?'ad':'ads'} from watched brands</div></div>
   <div class="card"><b>By parent company</b><table style="margin-top:8px"><thead><tr><th>Parent</th><th>Brands</th><th>Ads</th>${Object.values(TYPES).map(l=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${byParent.map(p=>`<tr><td><button class="link" data-par="${p.id}">${esc(p.name)}</button></td><td>${p.nb}</td><td>${p.n}</td>${Object.keys(TYPES).map(k=>`<td>${p.t[k]||0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   <div class="card"><b>5★ by AI grade</b>${top.map(a=>`<div class="small" style="padding:3px 0">${esc(brandName(a.brand_id))} — ${esc(hl(a))}</div>`).join('')}</div></div>`;
   document.querySelectorAll('[data-par]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), parent: b.dataset.par}; S.view = 'library'; S.page = 0; render(); });
 }
 async function accountView(){
   const {data:fs} = await sb.auth.mfa.listFactors();
-  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - 50px);max-width:640px"><div class="card"><b>Signed in as</b> ${esc(S.user.email)}</div>
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:640px"><div class="card"><b>Signed in as</b> ${esc(S.user.email)}</div>
   <div class="card"><b>Two-factor devices</b>${(fs.totp||[]).map(f=>`<div style="padding:4px 0">${esc(f.friendly_name||'Authenticator')} <button class="link" data-rm="${f.id}">Remove</button></div>`).join('')}
   <p class="small muted">Enroll a second device as a backup in case you lose your phone. You must always keep at least one.</p><button id="add">Add another device</button></div>
-  <div class="card"><b>Change password</b><form id="pwf" style="display:flex;gap:8px;margin-top:6px"><input type="password" id="np" minlength="10" required placeholder="New password"><button>Update</button></form><div class="err" id="err"></div></div></div>`;
+  <div class="card"><b>Change password</b><form id="pwf" style="display:flex;gap:8px;margin-top:6px"><input type="password" id="np" minlength="10" required placeholder="New password" aria-label="New password"><button>Update</button></form><div class="err" id="err" role="alert"></div></div></div>`;
   document.getElementById('add').onclick = () => enrollScreen(false);
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if ((fs.totp||[]).length < 2) return alert('Enroll a second device before removing your only one.'); await sb.auth.mfa.unenroll({factorId:b.dataset.rm}); accountView(); });
   document.getElementById('pwf').onsubmit = async e => { e.preventDefault(); const {error} = await sb.auth.updateUser({password:np.value}); document.getElementById('err').textContent = error ? error.message : 'Password updated.'; };
@@ -348,14 +386,14 @@ async function accountView(){
 // ---------- admin: invites + access ----------
 async function adminView(){
   const body = document.getElementById('body');
-  body.innerHTML = '<div class="main" style="height:calc(100vh - 50px)">Loading…</div>';
+  body.innerHTML = '<div class="main" style="height:calc(100vh - var(--chrome))">Loading…</div>';
   const [{data:inv, error:e1}, {data:profs, error:e2}] = await Promise.all([sb.from('allowed_emails').select('*').order('created_at'), sb.from('profiles').select('*')]);
   if (e1 || e2) return body.innerHTML = `<div class="main err">${esc((e1||e2).message)}</div>`;
   const pmail = Object.fromEntries(profs.map(p => [p.email.toLowerCase(), p]));
-  const roleSel = (id, cur) => `<select data-role="${esc(id)}">${['admin','beta','member'].map(r=>`<option ${r===cur?'selected':''}>${r}</option>`).join('')}</select>`;
-  body.innerHTML = `<div class="main" style="height:calc(100vh - 50px);max-width:900px">
+  const roleSel = (id, cur) => `<select data-role="${esc(id)}" aria-label="Role for ${esc(id)}">${['admin','beta','member'].map(r=>`<option ${r===cur?'selected':''}>${r}</option>`).join('')}</select>`;
+  body.innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:900px">
   <div class="card"><b>Invite someone</b><p class="small muted">They can then create an account at this site with that exact email, confirm it and set up 2FA. Roles: <b>admin</b> manages access, <b>beta</b> is a tester, <b>member</b> is a regular customer.</p>
-  <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" placeholder="email@company.com" required style="min-width:260px"><select id="irole"><option>beta</option><option>member</option><option>admin</option></select><input id="inote" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
+  <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" aria-label="Email to invite" placeholder="email@company.com" required style="min-width:260px"><select id="irole" aria-label="Role"><option>beta</option><option>member</option><option>admin</option></select><input id="inote" aria-label="Note" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
   <div class="card" style="padding:0"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${inv.map(i => { const p = pmail[i.email];
     const status = !p ? '<span class="pill">Invited, not signed up</span>' : p.disabled ? '<span class="pill" style="background:#fde2e0;color:#a12622">Access paused</span>' : '<span class="pill t-tasting">Active</span>';
     const me = p && p.id === S.user.id;
@@ -375,6 +413,7 @@ async function adminView(){
 }
 
 // ---------- keyboard ----------
+document.addEventListener('click', () => document.querySelector('.menu')?.remove());
 document.addEventListener('keydown', e => {
   if (!S.user || S.view !== 'library' || /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { if (e.key==='Escape') document.activeElement.blur(); return; }
   const rows = visibleRows(), i = rows.findIndex(a => a.id === S.sel);
@@ -382,6 +421,6 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'j' || e.key === 'k') { const n = rows[i + (e.key==='j'?1:-1)] || rows[0]; if (n) { S.sel = n.id; S.page = Math.floor(rows.indexOf(n)/(S.mode==='grid'?36:PAGE)); libraryView(); } }
   else if (/^[1-5]$/.test(e.key) && S.sel) S.quickGrade?.(+e.key);
   else if (e.key === 'w' && S.sel) toggleWatch(S.ads.find(a=>a.id===S.sel).brand_id);
-  else if (e.key === 'Escape') { S.sel = null; libraryView(); }
+  else if (e.key === 'Escape') { S.refocus = S.sel; S.sel = null; libraryView(); }
 });
 boot();
