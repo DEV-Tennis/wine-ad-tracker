@@ -60,6 +60,8 @@ async function boot(){
   if (!session) return authScreen();
   const {data:aal} = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
   if (aal.currentLevel === 'aal2') { S.user = session.user; return startApp(); }
+  // A passkey sign-in is aal1 at Supabase but counts as two-factor in our database rules (see migration 005); ask the database.
+  const {data:ok} = await sb.rpc('is_aal2'); if (ok === true) { S.user = session.user; return startApp(); }
   if (aal.nextLevel === 'aal2') return challengeScreen();
   return enrollScreen(true);
 }
@@ -78,7 +80,7 @@ function authScreen(mode='in'){
   if (pkb) pkb.onclick = async () => { const err = document.getElementById('err'); err.textContent = '';
     const {error} = await sb.auth.signInWithPasskey();
     if (error) return err.textContent = /cancel|abort|NotAllowed/i.test(error.message||error.name||'') ? 'Passkey sign-in was cancelled.' : error.message;
-    boot(); };   // boot() still asks for the authenticator code if the session is not yet aal2
+    boot(); };   // boot() asks for the authenticator code unless this is an approved passkey
   document.getElementById('f').onsubmit = async ev => {
     ev.preventDefault(); const err = document.getElementById('err'); err.textContent = '';
     const email = em.value.trim().toLowerCase(), password = document.getElementById('pw')?.value;
@@ -382,16 +384,19 @@ function dashView(){
 async function accountView(){
   const {data:fs} = await sb.auth.mfa.listFactors();
   const pks = PK_OK ? ((await sb.auth.passkey.list()).data || []) : [];
+  const appr = new Set(PK_OK ? ((await sb.from('approved_passkeys').select('passkey_id')).data || []).map(r => r.passkey_id) : []);
   document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:640px"><div class="card"><b>Signed in as</b> ${esc(S.user.email)}</div>
-  ${PK_OK?`<div class="card"><b>Passkeys</b>${pks.map(k=>`<div style="padding:4px 0">${esc(k.friendly_name||'Passkey')} <span class="small muted">added ${esc((k.created_at||'').slice(0,10))}</span> <button class="link" data-pkren="${k.id}">Rename</button> <button class="link" data-pkdel="${k.id}">Remove</button></div>`).join('')||'<div class="small muted" style="padding:4px 0">No passkeys yet.</div>'}
-  <p class="small muted">Sign in with Face ID, Touch ID, Windows Hello or a security key instead of typing your password. You will still enter your authenticator code.</p><button id="pkadd">Add a passkey</button><div class="err" id="pkerr" role="alert"></div></div>`:''}
+  ${PK_OK?`<div class="card"><b>Passkeys</b>${pks.map(k=>`<div style="padding:4px 0">${esc(k.friendly_name||'Passkey')} <span class="small muted">added ${esc((k.created_at||'').slice(0,10))}${appr.has(k.id)?'':' · not yet approved for sign-in'}</span> ${appr.has(k.id)?'':`<button class="link" data-pkok="${k.id}">Approve</button> `}<button class="link" data-pkren="${k.id}">Rename</button> <button class="link" data-pkdel="${k.id}">Remove</button></div>`).join('')||'<div class="small muted" style="padding:4px 0">No passkeys yet.</div>'}
+  <p class="small muted">Sign in with Face ID, Touch ID, Windows Hello or a security key instead of typing your password. A passkey replaces both your password and the authenticator code. Passwords still need the code.</p><button id="pkadd">Add a passkey</button><div class="err" id="pkerr" role="alert"></div></div>`:''}
   <div class="card"><b>Two-factor devices</b>${(fs.totp||[]).map(f=>`<div style="padding:4px 0">${esc(f.friendly_name||'Authenticator')} <button class="link" data-rm="${f.id}">Remove</button></div>`).join('')}
   <p class="small muted">Enroll a second device as a backup in case you lose your phone. You must always keep at least one.</p><button id="add">Add another device</button></div>
   <div class="card"><b>Change password</b><form id="pwf" style="display:flex;gap:8px;margin-top:6px"><input type="password" id="np" minlength="10" required placeholder="New password" aria-label="New password"><button>Update</button></form><div class="err" id="err" role="alert"></div></div></div>`;
   document.getElementById('add').onclick = () => enrollScreen(false);
   const pka = document.getElementById('pkadd');
-  if (pka) pka.onclick = async () => { const {error} = await sb.auth.registerPasskey(); if (error && !/cancel|abort|NotAllowed/i.test(error.message||error.name||'')) return document.getElementById('pkerr').textContent = error.message; accountView(); };
-  document.querySelectorAll('[data-pkdel]').forEach(b => b.onclick = async () => { if (!confirm('Remove this passkey?')) return; await sb.auth.passkey.delete({passkeyId:b.dataset.pkdel}); accountView(); });
+  if (pka) pka.onclick = async () => { const {data:nk, error} = await sb.auth.registerPasskey(); if (error) { if (!/cancel|abort|NotAllowed/i.test(error.message||error.name||'')) document.getElementById('pkerr').textContent = error.message; return; }
+    const r = await sb.from('approved_passkeys').insert({passkey_id: nk.id}); if (r.error) return document.getElementById('pkerr').textContent = 'Passkey added, but approving it failed: ' + r.error.message; accountView(); };
+  document.querySelectorAll('[data-pkok]').forEach(b => b.onclick = async () => { const r = await sb.from('approved_passkeys').insert({passkey_id:b.dataset.pkok}); if (r.error) return document.getElementById('pkerr').textContent = r.error.message; accountView(); });
+  document.querySelectorAll('[data-pkdel]').forEach(b => b.onclick = async () => { if (!confirm('Remove this passkey?')) return; await sb.auth.passkey.delete({passkeyId:b.dataset.pkdel}); await sb.from('approved_passkeys').delete().eq('passkey_id', b.dataset.pkdel); accountView(); });
   document.querySelectorAll('[data-pkren]').forEach(b => b.onclick = async () => { const n = prompt('Name this passkey'); if (!n) return; await sb.auth.passkey.update({passkeyId:b.dataset.pkren, friendlyName:n.slice(0,120)}); accountView(); });
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if ((fs.totp||[]).length < 2) return alert('Enroll a second device before removing your only one.'); await sb.auth.mfa.unenroll({factorId:b.dataset.rm}); accountView(); });
   document.getElementById('pwf').onsubmit = async e => { e.preventDefault(); const {error} = await sb.auth.updateUser({password:np.value}); document.getElementById('err').textContent = error ? error.message : 'Password updated.'; };
