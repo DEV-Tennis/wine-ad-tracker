@@ -106,3 +106,8 @@ tr.row:focus-visible td{background:var(--soft)}
 .empty{padding:70px 20px;text-align:center;border:1px dashed var(--line);border-radius:10px;overflow:hidden}
 .empty b{font:600 24px var(--serif);display:block;margin-bottom:6px}
 @media (forced-colors:active){.topbar::before{display:none}}
+
+.bprofile .bfacts{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 24px;margin:8px 0 0}.bprofile .bfacts div{min-width:0}
+.bprofile dt{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}.bprofile dd{margin:2px 0 0;overflow-wrap:anywhere}
+.bprofile a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+.bgrid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}.bgrid label{display:grid;gap:2px;font-size:12px;color:var(--muted)}

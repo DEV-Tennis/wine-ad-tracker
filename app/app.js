@@ -267,9 +267,11 @@ async function libraryView(){
     <label class="small"><input type="checkbox" id="grp" ${S.group?'checked':''}> Group duplicates</label>
     <button id="mt" class="${S.mode==='table'?'primary':''}">Table</button><button id="mg" class="${S.mode==='grid'?'primary':''}">Grid</button><button id="csv">Export CSV</button></div>
     ${parentStrip()}
+    ${brandCard()}
     ${rows.length ? list : `<div class="empty"><b>No ads match these filters</b><div class="muted">Try removing a filter or searching for something broader.</div><p><button id="clr2">Clear filters</button></p></div>`}
     <div class="pager"><button id="prev" ${S.page?'':'disabled'}>‹ Prev</button><span class="small">Page ${S.page+1} of ${pages}</span><button id="next" ${S.page<pages-1?'':'disabled'}>Next ›</button></div>
   </section>${sel?'<aside class="detailp" id="det" tabindex="-1" aria-label="Ad details"></aside>':''}</div>`;
+  bindBrandCard();
   const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
   on('q','input', e => { f.q = e.target.value; S.page = 0; clearTimeout(S.qt); S.qt = setTimeout(() => { libraryView().then(()=>{const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99);}); }, 250); });
   for (const [id,key] of [['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; libraryView(); });
@@ -309,6 +311,45 @@ function parentStrip(){
   const long = act.filter(a => daysRun(a) >= 30).length;
   return `<div class="stats strip"><div class="stat"><b>${esc(S.pmap[S.f.parent]?.name||'')}</b>${isIndependent(S.f.parent)?'Independent winery':pl(ids.size,'brand','brands')}</div><div class="stat"><b>${act.length}</b>active of ${pl(ads.length,'ad','ads')}</div>
   <div class="stat"><b>${t('brand')} / ${t('tasting')} / ${t('ecom')}</b>brand / tasting room / ecommerce</div><div class="stat"><b>${avg}★</b>avg AI grade</div><div class="stat"><b>${long}</b>active 30+ days</div></div>`;
+}
+// ---------- brand profile card ----------
+const safeUrl = u => { try { const x = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; } };
+const handleOf = v => { v = String(v||'').trim(); if (!v) return ''; try { if (/^https?:\/\//i.test(v) || /\.(com|tv)\//i.test(v)) { const x = new URL(/^https?:/i.test(v) ? v : 'https://' + v); v = x.pathname.split('/').filter(Boolean)[0] || ''; } } catch {} return v.replace(/^@/, '').replace(/[?#].*$/, '').trim(); };
+const SOCIALS = [['instagram','Instagram',h=>'https://www.instagram.com/'+encodeURIComponent(h)+'/'], ['facebook','Facebook',h=>'https://www.facebook.com/'+encodeURIComponent(h)], ['tiktok','TikTok',h=>'https://www.tiktok.com/@'+encodeURIComponent(h)]];
+function brandProfileId(){
+  if (S.f.brand) return S.f.brand;
+  if (S.f.parent) { const bs = S.brands.filter(b => b.parent_id === S.f.parent && S.ads.some(a => a.brand_id === b.id)); if (bs.length === 1) return bs[0].id; }
+  return '';
+}
+function brandCard(){
+  const id = brandProfileId(), b = S.bmap[id]; if (!b) return '';
+  const admin = S.profile?.role === 'admin', L = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}<span class="sr-only"> (opens in a new tab)</span></a>`;
+  if (S.editBrand === id && admin) return `<form class="card bprofile" id="bform"><b>Edit ${esc(b.name)}</b>
+    <div class="bgrid"><label>Website<input name="website" value="${esc(b.website||'')}" placeholder="https://"></label><label>Region / AVA<input name="region" value="${esc(b.region||'')}" placeholder="Rutherford, Napa Valley"></label>
+    <label style="grid-column:1/-1">Address<input name="address" value="${esc(b.address||'')}" placeholder="Street, city, state ZIP"></label>
+    <label>Instagram<input name="instagram" value="${esc(b.instagram||'')}" placeholder="handle or URL"></label><label>Facebook<input name="facebook" value="${esc(b.facebook||'')}" placeholder="page name or URL"></label><label>TikTok<input name="tiktok" value="${esc(b.tiktok||'')}" placeholder="handle or URL"></label></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="primary">Save</button><button type="button" id="bcancel">Cancel</button><span class="err" id="berr" role="alert"></span></div></form>`;
+  const facts = [];
+  const site = b.website && safeUrl(b.website); if (site) facts.push(['Website', L(site, site.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))]);
+  if (b.region) facts.push(['Region', esc(b.region)]);
+  if (b.address) facts.push(['Address', L('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(b.address), b.address)]);
+  const soc = SOCIALS.filter(([k]) => b[k]).map(([k,n,u]) => L(u(b[k]), n + ' @' + b[k]));
+  if (!b.facebook && b.meta_page_id) soc.push(L('https://www.facebook.com/' + encodeURIComponent(b.meta_page_id), 'Facebook page'));
+  if (soc.length) facts.push(['Social', soc.join(' · ')]);
+  if (b.meta_page_id) facts.push(['Meta Ad Library', L('https://www.facebook.com/ads/library/?active_status=all&ad_type=all&country=US&view_all_page_id=' + encodeURIComponent(b.meta_page_id), 'All US ads for this page')]);
+  if (!facts.length && !admin) return '';
+  return `<div class="card bprofile"><div style="display:flex;justify-content:space-between;align-items:center"><b class="brandname" style="font-size:24px">${esc(b.name)}</b>${admin?`<button class="link" id="bedit">Edit details</button>`:''}</div>
+    ${facts.length ? `<dl class="bfacts">${facts.map(([k,v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>` : '<div class="small muted">No details yet. Use Edit details to add a website, address and social handles.</div>'}</div>`;
+}
+function bindBrandCard(){
+  const id = brandProfileId();
+  const e = document.getElementById('bedit'); if (e) e.onclick = () => { S.editBrand = id; libraryView(); };
+  const c = document.getElementById('bcancel'); if (c) c.onclick = () => { S.editBrand = null; libraryView(); };
+  const f = document.getElementById('bform'); if (f) f.onsubmit = async ev => { ev.preventDefault(); const d = Object.fromEntries(new FormData(f)), err = document.getElementById('berr');
+    const site = d.website.trim() ? safeUrl(d.website.trim()) : null; if (d.website.trim() && !site) return err.textContent = 'That website address is not valid.';
+    const patch = {website: site, region: d.region.trim() || null, address: d.address.trim() || null, instagram: handleOf(d.instagram) || null, facebook: handleOf(d.facebook) || null, tiktok: handleOf(d.tiktok) || null};
+    const {error} = await sb.from('brands').update(patch).eq('id', id); if (error) return err.textContent = error.message;
+    Object.assign(S.bmap[id], patch); S.editBrand = null; libraryView(); };
 }
 function exportCsv(){
   const cols = ['parent_company','brand','headline','body','ad_types','tags','promo','ai_stars','my_stars','first_seen','last_seen','days_running','status','format','platforms','landing_url','library_url'];
