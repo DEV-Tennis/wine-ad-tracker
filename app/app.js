@@ -1,4 +1,5 @@
-const sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY);
+const sb = supabase.createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, {auth:{experimental:{passkey:true}}});
+const PK_OK = !!(window.PublicKeyCredential && sb.auth.passkey);
 const $app = document.getElementById('app');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TYPES = {brand:'Brand', tasting:'Tasting room', ecom:'Ecommerce'};
@@ -69,15 +70,24 @@ function authScreen(mode='in'){
   <form id="f"><input type="email" id="em" placeholder="Email" aria-label="Email" required autocomplete="email">
   ${mode==='reset'?'':'<input type="password" id="pw" placeholder="Password (min 10 characters)" aria-label="Password, at least 10 characters" minlength="10" required autocomplete="'+(mode==='in'?'current':'new')+'-password">'}
   <button class="primary">${mode==='in'?'Sign in':mode==='up'?'Create account':'Send reset link'}</button><div class="err" id="err" role="alert"></div></form>
+  ${mode==='in'&&PK_OK?'<button type="button" id="pk" style="width:100%;margin-top:8px">Sign in with a passkey</button>':''}
   <div class="small">${mode==='in'?'<button class="link" id="a1">Create account</button> · <button class="link" id="a2">Forgot password?</button>':'<button class="link" id="a1">Back to sign in</button>'}</div>`);
   document.getElementById('a1').onclick = () => authScreen(mode==='in'?'up':'in');
   if (mode==='in') document.getElementById('a2').onclick = () => authScreen('reset');
+  const pkb = document.getElementById('pk');
+  if (pkb) pkb.onclick = async () => { const err = document.getElementById('err'); err.textContent = '';
+    const {error} = await sb.auth.signInWithPasskey();
+    if (error) return err.textContent = /cancel|abort|NotAllowed/i.test(error.message||error.name||'') ? 'Passkey sign-in was cancelled.' : error.message;
+    boot(); };   // boot() still asks for the authenticator code if the session is not yet aal2
   document.getElementById('f').onsubmit = async ev => {
     ev.preventDefault(); const err = document.getElementById('err'); err.textContent = '';
     const email = em.value.trim().toLowerCase(), password = document.getElementById('pw')?.value;
     let r;
     if (mode==='in') r = await sb.auth.signInWithPassword({email, password});
-    else if (mode==='up') { r = await sb.auth.signUp({email, password, options:{emailRedirectTo: location.href.split('#')[0]}}); if (!r.error) return shell('<p>Check your email and click the confirmation link, then sign in.</p>'); }
+    else if (mode==='up') { r = await sb.auth.signUp({email, password, options:{emailRedirectTo: location.href.split('#')[0]}}); if (!r.error) {
+      if (r.data?.session) return boot();   // email confirmation is off: go straight on to the 2FA setup
+      shell('<p><b>Almost there</b></p><p class="small muted">If email confirmation is turned on, click the link we emailed you, then sign in. Otherwise you can sign in now.</p><button class="primary" id="bk">Go to sign in</button>');
+      return document.getElementById('bk').addEventListener('click', () => authScreen('in')); } }
     else { r = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.href.split('#')[0]}); if (!r.error) return shell('<p>If that email has an account, a reset link is on its way.</p>'); }
     if (r.error) {
       if (mode==='up' && /database error saving new user/i.test(r.error.message)) err.textContent = 'This email has not been invited yet. Ask your account admin to add it, then try again.';
@@ -371,11 +381,18 @@ function dashView(){
 }
 async function accountView(){
   const {data:fs} = await sb.auth.mfa.listFactors();
+  const pks = PK_OK ? ((await sb.auth.passkey.list()).data || []) : [];
   document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:640px"><div class="card"><b>Signed in as</b> ${esc(S.user.email)}</div>
+  ${PK_OK?`<div class="card"><b>Passkeys</b>${pks.map(k=>`<div style="padding:4px 0">${esc(k.friendly_name||'Passkey')} <span class="small muted">added ${esc((k.created_at||'').slice(0,10))}</span> <button class="link" data-pkren="${k.id}">Rename</button> <button class="link" data-pkdel="${k.id}">Remove</button></div>`).join('')||'<div class="small muted" style="padding:4px 0">No passkeys yet.</div>'}
+  <p class="small muted">Sign in with Face ID, Touch ID, Windows Hello or a security key instead of typing your password. You will still enter your authenticator code.</p><button id="pkadd">Add a passkey</button><div class="err" id="pkerr" role="alert"></div></div>`:''}
   <div class="card"><b>Two-factor devices</b>${(fs.totp||[]).map(f=>`<div style="padding:4px 0">${esc(f.friendly_name||'Authenticator')} <button class="link" data-rm="${f.id}">Remove</button></div>`).join('')}
   <p class="small muted">Enroll a second device as a backup in case you lose your phone. You must always keep at least one.</p><button id="add">Add another device</button></div>
   <div class="card"><b>Change password</b><form id="pwf" style="display:flex;gap:8px;margin-top:6px"><input type="password" id="np" minlength="10" required placeholder="New password" aria-label="New password"><button>Update</button></form><div class="err" id="err" role="alert"></div></div></div>`;
   document.getElementById('add').onclick = () => enrollScreen(false);
+  const pka = document.getElementById('pkadd');
+  if (pka) pka.onclick = async () => { const {error} = await sb.auth.registerPasskey(); if (error && !/cancel|abort|NotAllowed/i.test(error.message||error.name||'')) return document.getElementById('pkerr').textContent = error.message; accountView(); };
+  document.querySelectorAll('[data-pkdel]').forEach(b => b.onclick = async () => { if (!confirm('Remove this passkey?')) return; await sb.auth.passkey.delete({passkeyId:b.dataset.pkdel}); accountView(); });
+  document.querySelectorAll('[data-pkren]').forEach(b => b.onclick = async () => { const n = prompt('Name this passkey'); if (!n) return; await sb.auth.passkey.update({passkeyId:b.dataset.pkren, friendlyName:n.slice(0,120)}); accountView(); });
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { if ((fs.totp||[]).length < 2) return alert('Enroll a second device before removing your only one.'); await sb.auth.mfa.unenroll({factorId:b.dataset.rm}); accountView(); });
   document.getElementById('pwf').onsubmit = async e => { e.preventDefault(); const {error} = await sb.auth.updateUser({password:np.value}); document.getElementById('err').textContent = error ? error.message : 'Password updated.'; };
 }
