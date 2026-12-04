@@ -43,12 +43,20 @@ upsert('ads', [ad_row(a) for a in merged['ads']], 'id')
 print('rows loaded:', len(merged['ads']), 'ads')
 if '--skip-images' not in sys.argv:
     paths = sorted({p for a in merged['ads'] for p in a.get('creative_files', [])})
-    for n, p in enumerate(paths, 1):
+    # Remember what was uploaded so refresh runs only send new images (delete the state file to force a full re-upload)
+    state_file = os.path.join(root, 'runs', 'uploaded_creatives.json')
+    done = set(json.load(open(state_file))) if os.path.exists(state_file) else set()
+    todo = [p for p in paths if p not in done]
+    print(f'{len(todo)} new images to upload ({len(done)} already uploaded)')
+    for n, p in enumerate(todo, 1):
         key = urllib.parse.quote(p)
         ctype = mimetypes.guess_type(p)[0] or 'image/jpeg'
         try:
             with open(os.path.join(root, p), 'rb') as f: body = f.read()
             req('POST', f'/storage/v1/object/creatives/{key}', body, {'Content-Type': ctype, 'x-upsert': 'true'}, raw=True)
+            done.add(p)
         except FileNotFoundError: print('missing', p)
-        if n % 50 == 0: print(f'uploaded {n}/{len(paths)}')
+        if n % 50 == 0:
+            print(f'uploaded {n}/{len(todo)}'); json.dump(sorted(done), open(state_file, 'w'))
+    json.dump(sorted(done), open(state_file, 'w'))
 print('done')
