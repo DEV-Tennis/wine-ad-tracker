@@ -23,6 +23,7 @@ for f in sorted(glob.glob(os.path.join(root, 'imports', '*.json'))):
         for k in ('meta_page_id','region','website','notes'):
             if b.get(k) and not x.get(k): x[k] = b[k]
         if not x.get('parent') and b.get('parent_company'): x['parent'] = parent(b['parent_company'])
+        if b.get('reparent') and b.get('parent_company'): x['parent'] = parent(b['parent_company'])  # explicit parent change (e.g. ownership change)
     for a in d['ads']:
         b = brand(a['brand'], a.get('parent_company'))
         ex = ads.get(a.get('id')) or (next((x for x in ads.values() if x.get('library_id') == a['library_id']), None) if a.get('library_id') else None)  # live lookup, like the old app
