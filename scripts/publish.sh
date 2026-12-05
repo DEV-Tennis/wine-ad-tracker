@@ -4,6 +4,7 @@
 # never committed). Usage:
 #   bash publish.sh --dry-run   export + check only; no network writes, no git push
 #   bash publish.sh --live      export, load rows + new images into Supabase, then commit/push any app changes
+#   bash publish.sh --data      like --live but never touches git (safe for unattended runs)
 set -euo pipefail
 MODE="${1:---dry-run}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -22,7 +23,7 @@ print('ads',len(ads),'| graded',sum(1 for a in ads if a.get('ai_grade')),'| with
 bad=[a['id'] for a in ads if not a.get('brand')]
 if bad: sys.exit('ads without a brand: %d' % len(bad))
 PY
-if [ "$MODE" != "--live" ]; then
+if [ "$MODE" != "--live" ] && [ "$MODE" != "--data" ]; then
   echo "Dry run finished. Nothing was sent to Supabase or GitHub."; exit 0
 fi
 
@@ -32,6 +33,7 @@ set -a; . "$ENVFILE"; set +a
 : "${SUPABASE_URL:?}"; : "${SUPABASE_SERVICE_KEY:?}"
 python3 "$HERE/load_to_supabase.py" "$MERGED" "$PROJECT"
 
+if [ "$MODE" = "--data" ]; then echo "Data loaded (git skipped)."; exit 0; fi
 echo "== 3. Commit and push app changes (if any) =="
 cd "$APP"
 if [ -n "$(git status --porcelain)" ]; then
