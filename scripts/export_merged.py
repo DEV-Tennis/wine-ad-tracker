@@ -20,7 +20,7 @@ for f in sorted(glob.glob(os.path.join(root, 'imports', '*.json'))):
     for pc in d.get('parent_companies', []): parent(pc['name'])
     for b in d.get('brands', []):
         x = brand(b['name'], b.get('parent_company'))
-        for k in ('meta_page_id','region','website','notes'):
+        for k in ('meta_page_id','region','website','notes','address','instagram','facebook','tiktok'):
             if b.get(k) and not x.get(k): x[k] = b[k]
         if not x.get('parent') and b.get('parent_company'): x['parent'] = parent(b['parent_company'])
         if b.get('reparent') and b.get('parent_company'): x['parent'] = parent(b['parent_company'])  # explicit parent change (e.g. ownership change)

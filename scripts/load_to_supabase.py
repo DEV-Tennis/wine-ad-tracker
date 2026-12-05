@@ -24,6 +24,10 @@ pid = {p['name']: p['id'] for p in req('GET', '/rest/v1/parent_companies?select=
 upsert('brands', [{'name': b['name'], 'parent_id': pid.get(b.get('parent')), 'meta_page_name': b.get('meta_page_name'),
                    'meta_page_id': b.get('meta_page_id'), 'region': b.get('region'), 'website': b.get('website'), 'notes': b.get('notes')}
                   for b in merged['brands']], 'name')
+for b in merged['brands']:  # profile fields: only patch when provided, never wipe admin edits
+    extra = {k: b[k] for k in ('address', 'instagram', 'facebook', 'tiktok') if b.get(k)}
+    if extra and b['name'] in {x['name'] for x in req('GET', '/rest/v1/brands?select=name&name=eq.' + urllib.parse.quote(b['name']))}:
+        req('PATCH', '/rest/v1/brands?name=eq.' + urllib.parse.quote(b['name']), extra, {'Prefer': 'return=minimal'})
 bid = {b['name']: b['id'] for b in req('GET', '/rest/v1/brands?select=id,name&limit=1000')}
 upsert('tags', [{'name': t, 'sort': i} for i, t in enumerate(merged['tag_taxonomy'])], 'name')
 def ad_row(a):
