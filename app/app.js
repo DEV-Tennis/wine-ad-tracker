@@ -5,8 +5,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const TYPES = {brand:'Brand', tasting:'Tasting room', ecom:'Ecommerce'};
 const PAGE = 50;
 const S = {user:null, ads:[], brands:[], parents:[], bmap:{}, pmap:{}, members:new Map(), group:true, mode:'table', tags:[], grades:{}, utags:{}, watch:new Set(), views:[], sel:null,
-  view:'library', page:0, sort:{k:'date', dir:-1}, f:{q:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''}, urls:{}};
-const EMPTY_F = () => ({q:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''});
+  view:'library', page:0, sort:{k:'date', dir:-1}, f:{q:'',region:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''}, urls:{}};
+const EMPTY_F = () => ({q:'',region:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''});
 
 // ---------- helpers ----------
 const starsOf = m => m >= 4.5 ? 5 : m >= 3.75 ? 4 : m >= 2.75 ? 3 : m >= 2 ? 2 : 1;
@@ -28,6 +28,8 @@ function isIndependent(pid){
   const a = norm(p.name), b = norm(bs[0].name); return a === b || a.startsWith(b) || b.startsWith(a);
 }
 const parentLabel = bid => { const pid = S.bmap[bid]?.parent_id; return !pid ? 'Independent' : isIndependent(pid) ? 'Independent' : (S.pmap[pid]?.name || ''); };
+const REGIONS = ['Napa Valley','Sonoma County','Other California','Oregon','Washington','Other US','International','Non-winery'];
+const regionOf = bid => S.bmap[bid]?.region_group || 'Unassigned';
 const parentName = bid => S.pmap[S.bmap[bid]?.parent_id]?.name || '';
 const firstSeen = a => [...(a.seen_dates||[]), a.start_date].filter(Boolean).sort()[0] || '';
 const daysRun = a => { const st = a.start_date || firstSeen(a); if (!st) return null;
@@ -166,6 +168,7 @@ async function startApp(){
 function filtered(){
   const f = S.f, q = f.q.toLowerCase();
   let r = S.ads.filter(a => {
+    if (f.region && regionOf(a.brand_id) !== f.region) return false;
     if (f.parent && S.bmap[a.brand_id]?.parent_id !== f.parent) return false;
     if (f.brand && a.brand_id !== f.brand) return false;
     if (f.type && !(a.ad_types||[]).includes(f.type)) return false;
@@ -250,6 +253,7 @@ async function libraryView(){
   body.innerHTML = `<div class="layout ${sel?'detail':''}">
   <aside class="side" aria-label="Filters"><input type="search" id="q" aria-label="Search ads" placeholder="Search ( / )" value="${esc(f.q)}">
     <h2 class="sh">Filters</h2>
+    <label>Region<select id="fregion">${opt('','All regions',f.region)}${[...REGIONS,'Unassigned'].map(r=>opt(r,r,f.region)).join('')}</select></label>
     <label>Parent company<select id="fparent">${opt('','All parent companies',f.parent)}${S.parents.filter(p=>S.brands.some(b=>b.parent_id===p.id)).map(p=>opt(p.id,p.name,f.parent)).join('')}</select></label>
     <label>Brand<select id="fbrand">${opt('','All brands',f.brand)}${brandOpts}</select></label>
     <label>Ad type<select id="ftype">${opt('','All types',f.type)}${Object.entries(TYPES).map(([k,l])=>opt(k,l,f.type)).join('')}</select></label>
@@ -274,7 +278,7 @@ async function libraryView(){
   bindBrandCard();
   const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
   on('q','input', e => { f.q = e.target.value; S.page = 0; clearTimeout(S.qt); S.qt = setTimeout(() => { libraryView().then(()=>{const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99);}); }, 250); });
-  for (const [id,key] of [['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; libraryView(); });
+  for (const [id,key] of [['fregion','region'],['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; libraryView(); });
   on('fwatch','change', e => { f.watch = e.target.checked; S.page = 0; libraryView(); });
   on('grp','change', e => { S.group = e.target.checked; S.page = 0; libraryView(); });
   on('mt','click', () => { S.mode = 'table'; S.page = 0; libraryView(); }); on('mg','click', () => { S.mode = 'grid'; S.page = 0; libraryView(); });
@@ -325,13 +329,14 @@ function brandCard(){
   const id = brandProfileId(), b = S.bmap[id]; if (!b) return '';
   const admin = S.profile?.role === 'admin', L = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}<span class="sr-only"> (opens in a new tab)</span></a>`;
   if (S.editBrand === id && admin) return `<form class="card bprofile" id="bform"><b>Edit ${esc(b.name)}</b>
-    <div class="bgrid"><label>Website<input name="website" value="${esc(b.website||'')}" placeholder="https://"></label><label>Region / AVA<input name="region" value="${esc(b.region||'')}" placeholder="Rutherford, Napa Valley"></label>
+    <div class="bgrid"><label>Website<input name="website" value="${esc(b.website||'')}" placeholder="https://"></label><label>Region<select name="region_group"><option value="">Unassigned</option>${REGIONS.map(r=>`<option ${b.region_group===r?'selected':''}>${r}</option>`).join('')}</select></label><label>AVA / sub-region<input name="region" value="${esc(b.region||'')}" placeholder="Rutherford, Napa Valley"></label>
     <label style="grid-column:1/-1">Address<input name="address" value="${esc(b.address||'')}" placeholder="Street, city, state ZIP"></label>
     <label>Instagram<input name="instagram" value="${esc(b.instagram||'')}" placeholder="handle or URL"></label><label>Facebook<input name="facebook" value="${esc(b.facebook||'')}" placeholder="page name or URL"></label><label>TikTok<input name="tiktok" value="${esc(b.tiktok||'')}" placeholder="handle or URL"></label></div>
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="primary">Save</button><button type="button" id="bcancel">Cancel</button><span class="err" id="berr" role="alert"></span></div></form>`;
   const facts = [];
   const site = b.website && safeUrl(b.website); if (site) facts.push(['Website', L(site, site.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))]);
-  if (b.region) facts.push(['Region', esc(b.region)]);
+  if (b.region_group) facts.push(['Region', esc(b.region_group)]);
+  if (b.region) facts.push(['AVA / sub-region', esc(b.region)]);
   if (b.address) facts.push(['Address', L('https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(b.address), b.address)]);
   const soc = SOCIALS.filter(([k]) => b[k]).map(([k,n,u]) => L(u(b[k]), n + ' @' + b[k]));
   if (!b.facebook && b.meta_page_id) soc.push(L('https://www.facebook.com/' + encodeURIComponent(b.meta_page_id), 'Facebook page'));
@@ -347,14 +352,14 @@ function bindBrandCard(){
   const c = document.getElementById('bcancel'); if (c) c.onclick = () => { S.editBrand = null; libraryView(); };
   const f = document.getElementById('bform'); if (f) f.onsubmit = async ev => { ev.preventDefault(); const d = Object.fromEntries(new FormData(f)), err = document.getElementById('berr');
     const site = d.website.trim() ? safeUrl(d.website.trim()) : null; if (d.website.trim() && !site) return err.textContent = 'That website address is not valid.';
-    const patch = {website: site, region: d.region.trim() || null, address: d.address.trim() || null, instagram: handleOf(d.instagram) || null, facebook: handleOf(d.facebook) || null, tiktok: handleOf(d.tiktok) || null};
+    const patch = {website: site, region_group: d.region_group || null, region: d.region.trim() || null, address: d.address.trim() || null, instagram: handleOf(d.instagram) || null, facebook: handleOf(d.facebook) || null, tiktok: handleOf(d.tiktok) || null};
     const {error} = await sb.from('brands').update(patch).eq('id', id); if (error) return err.textContent = error.message;
     Object.assign(S.bmap[id], patch); S.editBrand = null; libraryView(); };
 }
 function exportCsv(){
-  const cols = ['parent_company','brand','headline','body','ad_types','tags','promo','ai_stars','my_stars','first_seen','last_seen','days_running','status','format','platforms','landing_url','library_url'];
+  const cols = ['region','parent_company','brand','headline','body','ad_types','tags','promo','ai_stars','my_stars','first_seen','last_seen','days_running','status','format','platforms','landing_url','library_url'];
   const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-  const lines = [cols.join(',')].concat(filtered().map(a => [parentName(a.brand_id), brandName(a.brand_id), hl(a), a.body, (a.ad_types||[]).join('; '), (a.tags||[]).join('; '), promoOf(a).join('; '), a.ai_stars, S.grades[a.id]?.stars, firstSeen(a), lastSeen(a), daysRun(a), a.status, a.format, (a.platforms||[]).join('; '), a.landing_url, a.library_url].map(q).join(',')));
+  const lines = [cols.join(',')].concat(filtered().map(a => [regionOf(a.brand_id), parentName(a.brand_id), brandName(a.brand_id), hl(a), a.body, (a.ad_types||[]).join('; '), (a.tags||[]).join('; '), promoOf(a).join('; '), a.ai_stars, S.grades[a.id]?.stars, firstSeen(a), lastSeen(a), daysRun(a), a.status, a.format, (a.platforms||[]).join('; '), a.landing_url, a.library_url].map(q).join(',')));
   const url = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/csv'}));
   const l = document.createElement('a'); l.href = url; l.download = 'wine-ads-view.csv'; l.click(); URL.revokeObjectURL(url);
 }
@@ -413,13 +418,18 @@ function dashView(){
   const graded = Object.values(S.grades).length, wAds = S.ads.filter(a => S.watch.has(a.brand_id));
   const byParent = S.parents.map(p => { const bids = new Set(S.brands.filter(b => b.parent_id === p.id).map(b => b.id)); const ads = S.ads.filter(a => bids.has(a.brand_id));
     const t = {}; ads.forEach(a => (a.ad_types||[]).forEach(x => t[x] = (t[x]||0)+1)); return {id:p.id, name:p.name, n:ads.length, nb:[...bids].filter(id => S.ads.some(a => a.brand_id===id)).length, t}; }).filter(p => p.n).sort((a,b) => b.n - a.n);
+  const byRegion = [...REGIONS,'Unassigned'].map(r => { const bids = new Set(S.brands.filter(b => (b.region_group||'Unassigned') === r).map(b => b.id)); const ads = S.ads.filter(a => bids.has(a.brand_id));
+    const t = {}; ads.forEach(a => (a.ad_types||[]).forEach(x => t[x] = (t[x]||0)+1)); const g = ads.filter(a => a.ai_stars);
+    return {name:r, n:ads.length, nb:[...bids].filter(id => S.ads.some(a => a.brand_id===id)).length, t, avg:g.length?(g.reduce((x,a)=>x+a.ai_stars,0)/g.length).toFixed(1):'–'}; }).filter(r => r.n);
   const top = [...S.ads].filter(a=>a.ai_stars===5).slice(0,8);
   document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome))"><div class="stats">
   <div class="stat"><b>${S.ads.length}</b>${S.ads.length===1?'ad':'ads'} tracked</div><div class="stat"><b>${S.brands.length}</b>${S.brands.length===1?'brand':'brands'}</div>
   ${Object.entries(TYPES).map(([k,l])=>`<div class="stat"><b>${n(k)}</b>${l}</div>`).join('')}
   <div class="stat"><b>${graded}</b>graded by me</div><div class="stat"><b>${wAds.length}</b>${wAds.length===1?'ad':'ads'} from watched brands</div></div>
+  <div class="card"><b>By region</b><table style="margin-top:8px"><thead><tr><th>Region</th><th>Brands</th><th>Ads</th>${Object.values(TYPES).map(l=>`<th>${l}</th>`).join('')}<th>Avg AI</th></tr></thead><tbody>${byRegion.map(r=>`<tr><td><button class="link" data-reg="${esc(r.name)}">${esc(r.name)}</button></td><td>${r.nb}</td><td>${r.n}</td>${Object.keys(TYPES).map(k=>`<td>${r.t[k]||0}</td>`).join('')}<td>${r.avg}</td></tr>`).join('')}</tbody></table></div>
   <div class="card"><b>By parent company</b><table style="margin-top:8px"><thead><tr><th>Parent</th><th>Brands</th><th>Ads</th>${Object.values(TYPES).map(l=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${byParent.map(p=>`<tr><td><button class="link" data-par="${p.id}">${esc(p.name)}</button></td><td>${p.nb}</td><td>${p.n}</td>${Object.keys(TYPES).map(k=>`<td>${p.t[k]||0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   <div class="card"><b>5★ by AI grade</b>${top.map(a=>`<div class="small" style="padding:3px 0">${esc(brandName(a.brand_id))} — ${esc(hl(a))}</div>`).join('')}</div></div>`;
+  document.querySelectorAll('[data-reg]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), region: b.dataset.reg}; S.view = 'library'; S.page = 0; render(); });
   document.querySelectorAll('[data-par]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), parent: b.dataset.par}; S.view = 'library'; S.page = 0; render(); });
 }
 async function accountView(){
