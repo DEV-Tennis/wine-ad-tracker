@@ -9,6 +9,9 @@
 3. Tell them to go to https://wine-ad-tracker.vercel.app, click **Create account** with that exact email, then scan the 2FA QR code with Google Authenticator, 1Password or Authy.
 Uninvited emails are refused at signup.
 
+## Beta testers without 2FA
+In **Admin**, set the **2FA** column to **Not required** for a beta tester (or pick "No 2FA" when inviting). They sign in with email and password only. Admins always need 2FA. To require it for everyone again, run in the SQL editor: `update public.profiles set mfa_exempt = false; update public.allowed_emails set mfa_exempt = false;`. Needs migration `009_beta_no_2fa.sql`.
+
 ## Pause or remove
 - **Pause access**: cuts off all data right away but keeps the account and their grades. **Restore access** undoes it.
 - **Remove**: deletes the invite. An existing account keeps working until you pause it, so pause first.
