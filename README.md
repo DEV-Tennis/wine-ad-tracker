@@ -15,7 +15,7 @@ Supabase project: `wine-ad-tracker` (ref `jgouyozysujfvhhbsvuh`, us-west-1).
    SUPABASE_URL=https://jgouyozysujfvhhbsvuh.supabase.co SUPABASE_SERVICE_KEY=... python3 load_to_supabase.py merged.json . 
    ```
    (`--skip-images` loads rows first; run again without it to upload ~900 MB of creatives.)
-2. **Dashboard settings** (Authentication): turn ON "Confirm email"; set Site URL to where the app is hosted; turn OFF "Allow new users to sign up" only if you prefer to invite from the dashboard (the invite-list trigger already blocks uninvited emails); set a custom SMTP (Resend, Postmark) before inviting others, since the built-in mailer is rate-limited; confirm MFA (TOTP) is enabled.
+2. **Dashboard settings** (Authentication): set Site URL to where the app is hosted; turn OFF "Allow new users to sign up" only if you prefer to invite from the dashboard (the invite-list trigger already blocks uninvited emails); set a custom SMTP (Resend, Postmark) before inviting others, since the built-in mailer is rate-limited; confirm MFA (TOTP) is enabled.
 3. **Host `app/`** on any static host (Netlify, Vercel, Cloudflare Pages, GitHub Pages). To invite a user: `insert into allowed_emails (email) values ('them@winery.com');`.
 
 ## Lost phone
