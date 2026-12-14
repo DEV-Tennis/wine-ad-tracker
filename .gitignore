@@ -6,3 +6,5 @@ merged_old.json
 node_modules/
 .vercel/
 __pycache__/
+*.pyc
+.vercel/

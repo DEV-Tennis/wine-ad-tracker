@@ -1,0 +1,11 @@
+{
+  "headers": [{
+    "source": "/(.*)",
+    "headers": [
+      {"key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self' 'sha256-YFGi/mz/r2ZamOarnidksX2p7zCMPbq5lNt9pHjpRHI=' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://jgouyozysujfvhhbsvuh.supabase.co; connect-src 'self' https://jgouyozysujfvhhbsvuh.supabase.co; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"},
+      {"key": "X-Content-Type-Options", "value": "nosniff"},
+      {"key": "Referrer-Policy", "value": "strict-origin-when-cross-origin"},
+      {"key": "Strict-Transport-Security", "value": "max-age=63072000; includeSubDomains"}
+    ]
+  }]
+}

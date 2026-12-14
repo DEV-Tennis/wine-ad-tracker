@@ -6,7 +6,7 @@
    - **admin**: manages invites and access
    - **beta**: tester
    - **member**: regular customer
-3. Tell them to go to https://wine-ad-tracker.vercel.app, click **Create account** with that exact email, click the confirmation link in their email, then scan the 2FA QR code with Google Authenticator, 1Password or Authy.
+3. Tell them to go to https://wine-ad-tracker.vercel.app, click **Create account** with that exact email, then scan the 2FA QR code with Google Authenticator, 1Password or Authy.
 Uninvited emails are refused at signup.
 
 ## Pause or remove
@@ -18,6 +18,6 @@ Ask them to sign in with a second enrolled device if they added one (Account > A
 
 ## Before inviting people other than yourself
 1. **Custom email sender.** Supabase's built-in email is limited to a few messages per hour, so signups will fail once a few testers arrive. Create a free account at Resend (or Postmark), verify your sending domain (digitalmarketingwine.com), then in Supabase go to Authentication > Emails > SMTP Settings, turn on custom SMTP and enter the Resend SMTP details. Use a sender like `no-reply@digitalmarketingwine.com`.
-2. Authentication > Sign In / Providers > Email: keep "Confirm email" on.
+2. Authentication > Sign In / Providers > Email: "Confirm email" is off by choice (small invite list). Check the Admin tab after each invite that the invitee shows Active.
 3. Authentication > URL Configuration: Site URL `https://wine-ad-tracker.vercel.app`.
 4. Meta Ad Library terms on showing creative to other users are still unresolved. Keep the beta small and private until you've read them.
