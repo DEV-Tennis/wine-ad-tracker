@@ -317,7 +317,7 @@ function parentStrip(){
   <div class="stat"><b>${t('brand')} / ${t('tasting')} / ${t('ecom')}</b>brand / tasting room / ecommerce</div><div class="stat"><b>${avg}★</b>avg AI grade</div><div class="stat"><b>${long}</b>active 30+ days</div></div>`;
 }
 // ---------- brand profile card ----------
-const safeUrl = u => { try { const x = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; } };
+const safeUrl = u => { if (typeof u !== 'string' || !u.trim() || /^(null|undefined|none|n\/a)$/i.test(u.trim())) return ''; u = u.trim(); try { const x = new URL(/^https?:\/\//i.test(u) ? u : 'https://' + u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; } };
 const handleOf = v => { v = String(v||'').trim(); if (!v) return ''; try { if (/^https?:\/\//i.test(v) || /\.(com|tv)\//i.test(v)) { const x = new URL(/^https?:/i.test(v) ? v : 'https://' + v); v = x.pathname.split('/').filter(Boolean)[0] || ''; } } catch {} return v.replace(/^@/, '').replace(/[?#].*$/, '').trim(); };
 const SOCIALS = [['instagram','Instagram',h=>'https://www.instagram.com/'+encodeURIComponent(h)+'/'], ['facebook','Facebook',h=>'https://www.facebook.com/'+encodeURIComponent(h)], ['tiktok','TikTok',h=>'https://www.tiktok.com/@'+encodeURIComponent(h)]];
 function brandProfileId(){
