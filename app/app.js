@@ -461,23 +461,27 @@ async function adminView(){
   if (e1 || e2) return body.innerHTML = `<div class="main err">${esc((e1||e2).message)}</div>`;
   const pmail = Object.fromEntries(profs.map(p => [p.email.toLowerCase(), p]));
   const roleSel = (id, cur) => `<select data-role="${esc(id)}" aria-label="Role for ${esc(id)}">${['admin','beta','member'].map(r=>`<option ${r===cur?'selected':''}>${r}</option>`).join('')}</select>`;
+  const mfaSel = (id, cur, role) => role === 'admin' ? '<span class="small muted">Required</span>' : `<select data-mfa="${esc(id)}" aria-label="Two-factor for ${esc(id)}"><option value="1" ${cur?'':'selected'}>Required</option><option value="0" ${cur?'selected':''}>Not required</option></select>`;
   body.innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:900px">
-  <div class="card"><b>Invite someone</b><p class="small muted">They can then create an account at this site with that exact email, confirm it and set up 2FA. Roles: <b>admin</b> manages access, <b>beta</b> is a tester, <b>member</b> is a regular customer.</p>
-  <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" aria-label="Email to invite" placeholder="email@company.com" required style="min-width:260px"><select id="irole" aria-label="Role"><option>beta</option><option>member</option><option>admin</option></select><input id="inote" aria-label="Note" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
-  <div class="card" style="padding:0"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${inv.map(i => { const p = pmail[i.email];
+  <div class="card"><b>Invite someone</b><p class="small muted">They can then create an account at this site with that exact email, set up their sign-in. Two-factor (2FA) is required unless you choose "Not required" (beta testers only; admins always need 2FA). Roles: <b>admin</b> manages access, <b>beta</b> is a tester, <b>member</b> is a regular customer.</p>
+  <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" aria-label="Email to invite" placeholder="email@company.com" required style="min-width:260px"><select id="irole" aria-label="Role"><option>beta</option><option>member</option><option>admin</option></select><select id="imfa" aria-label="Two-factor"><option value="1">2FA required</option><option value="0">No 2FA (password only)</option></select><input id="inote" aria-label="Note" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
+  <div class="card" style="padding:0"><table><thead><tr><th>Email</th><th>Role</th><th>2FA</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${inv.map(i => { const p = pmail[i.email];
     const status = !p ? '<span class="pill">Invited, not signed up</span>' : p.disabled ? '<span class="pill" style="background:#fde2e0;color:#a12622">Access paused</span>' : '<span class="pill t-tasting">Active</span>';
     const me = p && p.id === S.user.id;
-    return `<tr><td>${esc(i.email)}${me?' <span class="muted small">(you)</span>':''}</td><td>${roleSel(i.email, i.role)}</td><td>${status}</td><td class="small">${esc(i.note||'')}</td>
+    return `<tr><td>${esc(i.email)}${me?' <span class="muted small">(you)</span>':''}</td><td>${roleSel(i.email, i.role)}</td><td>${mfaSel(i.email, i.mfa_exempt, i.role)}</td><td>${status}</td><td class="small">${esc(i.note||'')}</td>
     <td class="nowrap">${p && !me ? `<button data-tog="${p.id}" data-dis="${p.disabled?0:1}">${p.disabled?'Restore access':'Pause access'}</button> ` : ''}${me?'':`<button class="link" data-rm="${esc(i.email)}">Remove</button>`}</td></tr>`; }).join('')}</tbody></table></div>
   <p class="small muted">Pause access cuts off data immediately but keeps the account and its grades. Remove deletes the invite (an existing account keeps working until paused). To reset someone's 2FA, delete their authenticator in the Supabase dashboard under Authentication &gt; Users.</p></div>`;
   document.getElementById('inv').onsubmit = async e => { e.preventDefault();
     const email = iem.value.trim().toLowerCase(), role = irole.value;
-    const {error} = await sb.from('allowed_emails').upsert({email, role, is_admin: role==='admin', note: inote.value.trim() || null}, {onConflict:'email'});
+    const {error} = await sb.from('allowed_emails').upsert({email, role, is_admin: role==='admin', mfa_exempt: role !== 'admin' && imfa.value === '0', note: inote.value.trim() || null}, {onConflict:'email'});
     if (error) return document.getElementById('ierr').textContent = error.message; adminView(); };
   body.querySelectorAll('[data-role]').forEach(el => el.onchange = async () => { const email = el.dataset.role, role = el.value;
     if (email === S.user.email.toLowerCase() && role !== 'admin' && !confirm('Remove your own admin role?')) return adminView();
-    const {error} = await sb.from('allowed_emails').update({role, is_admin: role==='admin'}).eq('email', email); if (error) return alert(error.message);
-    const p = pmail[email]; if (p) await sb.from('profiles').update({role, is_admin: role==='admin'}).eq('id', p.id); adminView(); });
+    const {error} = await sb.from('allowed_emails').update({role, is_admin: role==='admin', ...(role==='admin' ? {mfa_exempt:false} : {})}).eq('email', email); if (error) return alert(error.message);
+    const p = pmail[email]; if (p) await sb.from('profiles').update({role, is_admin: role==='admin', ...(role==='admin' ? {mfa_exempt:false} : {})}).eq('id', p.id); adminView(); });
+  body.querySelectorAll('[data-mfa]').forEach(el => el.onchange = async () => { const email = el.dataset.mfa, exempt = el.value === '0';
+    const {error} = await sb.from('allowed_emails').update({mfa_exempt: exempt}).eq('email', email); if (error) return alert(error.message);
+    const p = pmail[email]; if (p) { const r = await sb.from('profiles').update({mfa_exempt: exempt}).eq('id', p.id); if (r.error) return alert(r.error.message); } adminView(); });
   body.querySelectorAll('[data-tog]').forEach(el => el.onclick = async () => { const {error} = await sb.from('profiles').update({disabled: el.dataset.dis === '1'}).eq('id', el.dataset.tog); if (error) return alert(error.message); adminView(); });
   body.querySelectorAll('[data-rm]').forEach(el => el.onclick = async () => { if (!confirm('Remove invite for ' + el.dataset.rm + '?')) return; const {error} = await sb.from('allowed_emails').delete().eq('email', el.dataset.rm); if (error) return alert(error.message); adminView(); });
 }
