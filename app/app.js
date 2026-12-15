@@ -106,7 +106,9 @@ function authScreen(mode='in'){
   ${mode==='reset'?'':'<input type="password" id="pw" placeholder="Password (min 10 characters)" aria-label="Password, at least 10 characters" minlength="10" required autocomplete="'+(mode==='in'?'current':'new')+'-password">'}
   <button class="primary">${mode==='in'?'Sign in':mode==='up'?'Create account':'Send reset link'}</button><div class="err" id="err" role="alert"></div></form>
   ${mode==='in'&&PK_OK?'<button type="button" id="pk" style="width:100%;margin-top:8px">Sign in with a passkey</button>':''}
-  <div class="small">${mode==='in'?'<button class="link" id="a1">Create account</button> · <button class="link" id="a2">Forgot password?</button>':'<button class="link" id="a1">Back to sign in</button>'}</div>`);
+  <div class="small">${mode==='in'?'<button class="link" id="a1">Create account</button> · <button class="link" id="a2">Forgot password?</button>':'<button class="link" id="a1">Back to sign in</button>'}</div>
+  ${mode==='up'?'<ol class="steps small muted"><li>Use the exact email you were invited with.</li><li>Choose a password of 10 or more characters.</li><li>Next, scan a QR code with an authenticator app (Google Authenticator, 1Password or Authy), unless your invite says 2FA is off.</li></ol>':''}
+  <div class="small helpline">${mode==='in'?'New to the beta? ':'Need help? '}<a href="help.html" target="_blank" rel="noopener">How sign-up works and FAQ<span class="sr-only"> (opens in a new window)</span></a></div>`);
   document.getElementById('a1').onclick = () => authScreen(mode==='in'?'up':'in');
   if (mode==='in') document.getElementById('a2').onclick = () => authScreen('reset');
   const pkb = document.getElementById('pk');
@@ -126,6 +128,7 @@ function authScreen(mode='in'){
     else { r = await sb.auth.resetPasswordForEmail(email, {redirectTo: location.href.split('#')[0]}); if (!r.error) return shell('<p>If that email has an account, a reset link is on its way.</p>'); }
     if (r.error) {
       if (mode==='up' && /database error saving new user/i.test(r.error.message)) err.textContent = 'This email has not been invited yet. Ask your account admin to add it, then try again.';
+      else if (mode==='up' && /already registered|already exists/i.test(r.error.message)) err.textContent = 'This email already has an account. Go back to sign in, or use Forgot password.';
       else fail(err, r.error);
       return;
     }
@@ -142,6 +145,7 @@ async function enrollScreen(required){
   shell(`<p><b>Set up two-factor authentication</b></p><p class="small muted">Scan this code with Google Authenticator, 1Password or Authy, then enter the 6-digit code.${required?' 2FA is required for every account.':''}</p>
   <img class="qr" src="${qrSrc(data.totp.qr_code)}" alt="QR code to scan with your authenticator app"><div class="small muted">Can't scan? Secret: <code>${esc(data.totp.secret)}</code></div>
   <form id="f"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" aria-label="6-digit authentication code" required autofocus><button class="primary">Verify</button><div class="err" id="err" role="alert"></div></form>
+  <p class="small muted">Stuck? <a href="help.html#faq-2fa" target="_blank" rel="noopener">2FA help<span class="sr-only"> (opens in a new window)</span></a></p>
   ${required?'<button class="link" id="out">Sign out</button>':''}`);
   if (required) document.getElementById('out').onclick = async () => { await sb.auth.signOut(); boot(); };
   document.getElementById('f').onsubmit = async ev => {
@@ -156,7 +160,7 @@ async function challengeScreen(){
   const f = fs.totp[0];
   shell(`<p><b>Two-factor code</b></p><p class="small muted">Enter the 6-digit code from your authenticator app.</p>
   <form id="f"><input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" aria-label="6-digit authentication code" required autofocus><button class="primary">Verify</button><div class="err" id="err" role="alert"></div></form>
-  <button class="link" id="out">Sign out</button><p class="small muted">Lost your device? Use a second enrolled device, or ask the account admin to reset your 2FA.</p>`);
+  <button class="link" id="out">Sign out</button><p class="small muted">Lost your device? Use a second enrolled device, or ask the account admin to reset your 2FA. <a href="help.html#faq-2fa" target="_blank" rel="noopener">More help<span class="sr-only"> (opens in a new window)</span></a></p>`);
   document.getElementById('out').onclick = async () => { await sb.auth.signOut(); boot(); };
   document.getElementById('f').onsubmit = async ev => {
     ev.preventDefault();
@@ -240,13 +244,15 @@ function render(){
   const brandsWithAds = new Set(S.ads.map(a => a.brand_id)).size;
   $app.innerHTML = `<a class="skip" href="#body">Skip to content</a><header class="topbar"><h1 class="logo">Wine Ad Tracker<span class="beta">Beta</span></h1><nav aria-label="Main">${nav.map(([k,l])=>`<button data-v="${k}" class="${S.view===k?'on':''}" ${S.view===k?'aria-current="page"':''}>${l}</button>`).join('')}</nav><div class="spacer"></div>
     <span class="upd" title="Date of the most recent ad sighting">Last updated ${esc(fmtDate(latest))}</span>
-    <a class="tb" href="mailto:brendan@digitalmarketingwine.com?subject=Wine%20Ad%20Tracker%20feedback">Send feedback</a>
+    <button id="fb" class="tb" aria-haspopup="dialog">Send feedback</button>
     <button id="tt" aria-label="${theme()==='dark'?'Switch to light mode':'Switch to dark mode'}" title="Toggle dark mode">${theme()==='dark'?'☀':'☾'}</button>
     <button id="av" class="avatar" aria-label="Account menu for ${esc(S.user.email)}" aria-haspopup="menu" title="${esc(S.user.email)}">${esc(userInitials(S.user.email))}</button></header>
     <main id="body" tabindex="-1"></main>
     <footer class="foot" aria-label="Site footer"><a href="https://digitalmarketingwine.com" target="_blank" rel="noopener noreferrer">A DigitalMarketingWine.com project</a><span>·</span><span>${pl(S.ads.length,'ad','ads')} · ${pl(brandsWithAds,'brand','brands')} · Source: Meta Ad Library</span><span>·</span>
-      <a href="privacy.html" target="_blank">Privacy</a><a href="terms.html" target="_blank">Terms</a><a href="contact.html" target="_blank">Contact</a><span class="note">Ads are shown for research and analysis.</span></footer>`;
+      <a href="privacy.html" target="_blank">Privacy</a><a href="terms.html" target="_blank">Terms</a><a href="contact.html" target="_blank">Contact</a><a href="help.html" target="_blank" rel="noopener">Help</a><button class="link" id="fb2">Send feedback</button><span class="note">Ads are shown for research and analysis.</span></footer>`;
   document.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { S.view = b.dataset.v; render(); });
+  document.getElementById('fb').onclick = e => { e.stopPropagation(); feedbackDialog(e.currentTarget); };
+  document.getElementById('fb2').onclick = e => { e.stopPropagation(); feedbackDialog(e.currentTarget); };
   document.getElementById('tt').onclick = () => { setTheme(theme()==='dark'?'light':'dark'); render(); };
   document.getElementById('av').onclick = e => { e.stopPropagation(); const old = document.querySelector('.menu'); if (old) return old.remove();
     const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role','menu'); e.currentTarget.setAttribute('aria-expanded','true');
@@ -486,6 +492,44 @@ async function accountView(){
   document.getElementById('pwf').onsubmit = async e => { e.preventDefault(); const {error} = await sb.auth.updateUser({password:np.value}); document.getElementById('err').textContent = error ? error.message : 'Password updated.'; };
 }
 
+// ---------- feedback ----------
+const FB_CATS = {idea:'Idea', problem:'Something is wrong', question:'Question', other:'Other'};
+function feedbackDialog(opener){
+  document.getElementById('fbd')?.remove();
+  const d = document.createElement('div'); d.id = 'fbd'; d.className = 'modal-bg';
+  d.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="fbt"><h2 id="fbt">Send feedback</h2>
+    <p class="small muted">Tell us what works, what doesn't, or what you wish it did. It goes to the Wine Ad Tracker team with your account email.</p>
+    <form id="fbf"><label class="small" for="fbc">Type</label><select id="fbc">${Object.entries(FB_CATS).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select>
+    <label class="small" for="fbm">Your feedback</label><textarea id="fbm" rows="6" maxlength="2000" required placeholder="What were you trying to do?"></textarea>
+    <div class="err" id="fbe" role="alert"></div>
+    <div class="row"><button type="button" id="fbx">Cancel</button><button class="primary" id="fbs">Send</button></div></form></div>`;
+  document.body.appendChild(d);
+  const close = () => { d.remove(); opener?.focus?.(); };
+  d.onclick = e => { if (e.target === d) close(); };
+  d.onkeydown = e => { if (e.key === 'Escape') close(); };
+  document.getElementById('fbx').onclick = close;
+  document.getElementById('fbm').focus();
+  document.getElementById('fbf').onsubmit = async ev => {
+    ev.preventDefault(); const msg = fbm.value.trim(), err = document.getElementById('fbe'); if (!msg) return;
+    const btn = document.getElementById('fbs'); btn.disabled = true; err.textContent = '';
+    const {error} = await sb.from('feedback').insert({message: msg, category: fbc.value, page: S.view});
+    if (error) { btn.disabled = false; return err.textContent = /feedback/i.test(error.message) && /relation|schema cache|does not exist/i.test(error.message) ? 'Feedback is not set up yet. Please email brendan@digitalmarketingwine.com instead.' : 'Could not send: ' + error.message; }
+    d.querySelector('.modal').innerHTML = '<h2 id="fbt">Thank you</h2><p>Your feedback was sent.</p><div class="row"><button class="primary" id="fbd-ok">Close</button></div>';
+    document.getElementById('fbd-ok').onclick = close; document.getElementById('fbd-ok').focus();
+  };
+}
+function feedbackPanel(rows, err, pmail){
+  if (err) return `<div class="card"><b>Feedback</b><p class="err small">${esc(err.message)}. Has migration 011 been applied?</p></div>`;
+  const list = rows || [], open = list.filter(f => !f.resolved).length;
+  const who = id => pmail[id] || 'Unknown tester';
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><b>Feedback</b><span class="small muted">${pl(open,'open item','open items')} · ${list.length} total</span></div>
+    ${list.length ? `<table class="usage"><thead><tr><th>When</th><th>Tester</th><th>Type</th><th>Page</th><th>Feedback</th><th></th></tr></thead><tbody>${list.map(f => `<tr class="${f.resolved?'resolved':''}">
+      <td class="small nowrap">${esc(new Date(f.created_at).toLocaleDateString('en-US',{month:'short',day:'numeric'}))}</td><td class="small">${esc(who(f.user_id))}</td>
+      <td><span class="pill">${esc(FB_CATS[f.category]||f.category)}</span></td><td class="small muted">${esc(f.page||'')}</td>
+      <td class="fbmsg">${esc(f.message)}</td>
+      <td><button data-fbr="${f.id}" data-v="${f.resolved?0:1}">${f.resolved?'Reopen':'Mark done'}</button></td></tr>`).join('')}</tbody></table>` : '<p class="muted small">No feedback yet. Testers can send it from the top bar.</p>'}</div>`;
+}
+
 // ---------- admin: invites + access ----------
 async function adminView(){
   const body = document.getElementById('body');
@@ -495,10 +539,13 @@ async function adminView(){
   const pmail = Object.fromEntries(profs.map(p => [p.email.toLowerCase(), p]));
   const {data:usage, error:e3} = await sb.rpc('usage_summary', {p_days: 14});
   const usageHtml = usagePanel(usage, e3);
+  const {data:fbRows, error:e4} = await sb.from('feedback').select('*').order('created_at', {ascending:false}).limit(200);
+  const fbHtml = feedbackPanel(fbRows, e4, Object.fromEntries(profs.map(p => [p.id, p.email])));
   const roleSel = (id, cur) => `<select data-role="${esc(id)}" aria-label="Role for ${esc(id)}">${['admin','beta','member'].map(r=>`<option ${r===cur?'selected':''}>${r}</option>`).join('')}</select>`;
   const mfaSel = (id, cur, role) => role === 'admin' ? '<span class="small muted">Required</span>' : `<select data-mfa="${esc(id)}" aria-label="Two-factor for ${esc(id)}"><option value="1" ${cur?'':'selected'}>Required</option><option value="0" ${cur?'selected':''}>Not required</option></select>`;
   body.innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:1100px">
   ${usageHtml}
+  ${fbHtml}
   <div class="card"><b>Invite someone</b><p class="small muted">They can then create an account at this site with that exact email, set up their sign-in. Two-factor (2FA) is required unless you choose "Not required" (beta testers only; admins always need 2FA). Roles: <b>admin</b> manages access, <b>beta</b> is a tester, <b>member</b> is a regular customer.</p>
   <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" aria-label="Email to invite" placeholder="email@company.com" required style="min-width:260px"><select id="irole" aria-label="Role"><option>beta</option><option>member</option><option>admin</option></select><select id="imfa" aria-label="Two-factor"><option value="1">2FA required</option><option value="0">No 2FA (password only)</option></select><input id="inote" aria-label="Note" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
   <div class="card" style="padding:0"><table><thead><tr><th>Email</th><th>Role</th><th>2FA</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${inv.map(i => { const p = pmail[i.email];
@@ -507,6 +554,7 @@ async function adminView(){
     return `<tr><td>${esc(i.email)}${me?' <span class="muted small">(you)</span>':''}</td><td>${roleSel(i.email, i.role)}</td><td>${mfaSel(i.email, i.mfa_exempt, i.role)}</td><td>${status}</td><td class="small">${esc(i.note||'')}</td>
     <td class="nowrap">${p && !me ? `<button data-tog="${p.id}" data-dis="${p.disabled?0:1}">${p.disabled?'Restore access':'Pause access'}</button> ` : ''}${me?'':`<button class="link" data-rm="${esc(i.email)}">Remove</button>`}</td></tr>`; }).join('')}</tbody></table></div>
   <p class="small muted">Pause access cuts off data immediately but keeps the account and its grades. Remove deletes the invite (an existing account keeps working until paused). To reset someone's 2FA, delete their authenticator in the Supabase dashboard under Authentication &gt; Users.</p></div>`;
+  body.querySelectorAll('[data-fbr]').forEach(el => el.onclick = async () => { const {error} = await sb.from('feedback').update({resolved: el.dataset.v === '1'}).eq('id', el.dataset.fbr); if (error) return alert(error.message); adminView(); });
   document.getElementById('inv').onsubmit = async e => { e.preventDefault();
     const email = iem.value.trim().toLowerCase(), role = irole.value;
     const {error} = await sb.from('allowed_emails').upsert({email, role, is_admin: role==='admin', mfa_exempt: role !== 'admin' && imfa.value === '0', note: inote.value.trim() || null}, {onConflict:'email'});

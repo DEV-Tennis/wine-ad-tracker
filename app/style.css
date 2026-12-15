@@ -121,3 +121,18 @@ table.usage td.hit{color:var(--tasting-ink);font-weight:600}table.usage td.miss{
 .dot.green{background:#2e7d4f}.dot.amber{background:#d99a1e}.dot.red{background:#c0392b}
 .spark rect{fill:var(--line)}.spark rect.on{fill:var(--brand)}
 table.usage th,table.usage td{padding:6px 6px}.spark{display:block;min-width:84px}
+
+/* sign-up helper text, feedback dialog, help page */
+.auth .steps{margin:12px 0 0;padding-left:18px}.auth .helpline{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.topbar button.tb{font-size:14px}
+.modal-bg{position:fixed;inset:0;background:rgba(20,8,12,.55);display:flex;align-items:center;justify-content:center;z-index:50;animation:fade .12s ease}
+.modal{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);width:min(480px,92vw);padding:22px}
+.modal h2{font:600 24px var(--serif);color:var(--accent);margin:0 0 6px}.modal form{display:grid;gap:8px;margin-top:10px}.modal textarea{resize:vertical;width:100%;box-sizing:border-box}
+.modal .row{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+.foot button.link{font-size:12px;color:var(--muted)}.foot button.link:hover{color:var(--accent)}
+td.fbmsg{white-space:pre-wrap;max-width:520px}tr.resolved td{opacity:.55}
+.doc .helpsteps{list-style:none;padding:0;counter-reset:s}.doc .helpsteps li{counter-increment:s;position:relative;padding:12px 14px 12px 54px;margin:10px 0;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.doc .helpsteps li::before{content:counter(s);position:absolute;left:14px;top:12px;width:28px;height:28px;border-radius:50%;background:var(--accent);color:var(--onaccent);display:flex;align-items:center;justify-content:center;font-weight:600}
+.doc .helpsteps>li>b:first-child{display:block}.doc .lead{color:var(--muted);font-size:16px}
+.doc details{background:var(--panel);border:1px solid var(--line);border-radius:10px;margin:8px 0;padding:0 14px}.doc summary{cursor:pointer;padding:12px 0;font-weight:600}.doc details[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+.doc .callout{background:var(--soft);border-radius:10px;padding:12px 14px;margin:14px 0}
