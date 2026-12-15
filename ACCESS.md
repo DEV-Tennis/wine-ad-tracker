@@ -6,7 +6,7 @@
    - **admin**: manages invites and access
    - **beta**: tester
    - **member**: regular customer
-3. Tell them to go to https://wine-ad-tracker.vercel.app, click **Create account** with that exact email, then scan the 2FA QR code with Google Authenticator, 1Password or Authy.
+3. Tell them to go to https://tracker.digitalmarketingwine.com (the sign-up steps and FAQ are on the **help page** linked from the sign-in screen, `app/help.html`), click **Create account** with that exact email, then scan the 2FA QR code with Google Authenticator, 1Password or Authy.
 Uninvited emails are refused at signup.
 
 ## Beta testers without 2FA
@@ -24,3 +24,6 @@ Ask them to sign in with a second enrolled device if they added one (Account > A
 2. Authentication > Sign In / Providers > Email: "Confirm email" is off by choice (small invite list). Check the Admin tab after each invite that the invitee shows Active.
 3. Authentication > URL Configuration: Site URL `https://wine-ad-tracker.vercel.app`.
 4. Meta Ad Library terms on showing creative to other users are still unresolved. Keep the beta small and private until you've read them.
+
+## Tester feedback
+Testers use **Send feedback** (top bar and footer). It saves to the `feedback` table with their account. Admins read it in **Admin > Feedback** and click **Mark done**. Needs migration `011_feedback.sql`.
