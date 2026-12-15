@@ -461,10 +461,13 @@ function dashView(){
     const t = {}; ads.forEach(a => (a.ad_types||[]).forEach(x => t[x] = (t[x]||0)+1)); const g = ads.filter(a => a.ai_stars);
     return {name:r, n:ads.length, nb:[...bids].filter(id => S.ads.some(a => a.brand_id===id)).length, t, avg:g.length?(g.reduce((x,a)=>x+a.ai_stars,0)/g.length).toFixed(1):'–'}; }).filter(r => r.n);
   const top = [...S.ads].filter(a=>a.ai_stars===5).slice(0,8);
-  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome))"><div class="stats">
-  <div class="stat"><b>${S.ads.length}</b>${S.ads.length===1?'ad':'ads'} tracked</div><div class="stat"><b>${S.brands.length}</b>${S.brands.length===1?'brand':'brands'}</div>
-  ${Object.entries(TYPES).map(([k,l])=>`<div class="stat"><b>${n(k)}</b>${l}</div>`).join('')}
-  <div class="stat"><b>${graded}</b>graded by me</div><div class="stat"><b>${wAds.length}</b>${wAds.length===1?'ad':'ads'} from watched brands</div></div>
+  document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome))"><div class="statgroups">
+  <section class="sg sg-db" aria-label="In the database"><h3>In the database</h3><div class="stats">
+    <div class="stat"><b>${S.ads.length.toLocaleString()}</b>${S.ads.length===1?'ad':'ads'} tracked</div><div class="stat"><b>${S.brands.length.toLocaleString()}</b>${S.brands.length===1?'winery / brand':'wineries / brands'}</div></div></section>
+  <section class="sg sg-type" aria-label="Ads by purpose"><h3>Ads by purpose</h3><div class="stats">
+    ${Object.entries(TYPES).map(([k,l])=>`<div class="stat"><b>${n(k).toLocaleString()}</b>${k==='brand'?'Brand-building':l}</div>`).join('')}</div></section>
+  <section class="sg sg-me" aria-label="My activity"><h3>My activity</h3><div class="stats">
+    <div class="stat"><b>${graded}</b>graded by me</div><div class="stat"><b>${wAds.length}</b>${wAds.length===1?'ad':'ads'} from watched brands</div></div></section></div>
   <div class="card"><b>By region</b><table style="margin-top:8px"><thead><tr><th>Region</th><th>Brands</th><th>Ads</th>${Object.values(TYPES).map(l=>`<th>${l}</th>`).join('')}<th>Avg AI</th></tr></thead><tbody>${byRegion.map(r=>`<tr><td><button class="link" data-reg="${esc(r.name)}">${esc(r.name)}</button></td><td>${r.nb}</td><td>${r.n}</td>${Object.keys(TYPES).map(k=>`<td>${r.t[k]||0}</td>`).join('')}<td>${r.avg}</td></tr>`).join('')}</tbody></table></div>
   <div class="card"><b>By parent company</b><table style="margin-top:8px"><thead><tr><th>Parent</th><th>Brands</th><th>Ads</th>${Object.values(TYPES).map(l=>`<th>${l}</th>`).join('')}</tr></thead><tbody>${byParent.map(p=>`<tr><td><button class="link" data-par="${p.id}">${esc(p.name)}</button></td><td>${p.nb}</td><td>${p.n}</td>${Object.keys(TYPES).map(k=>`<td>${p.t[k]||0}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
   <div class="card"><b>5★ by AI grade</b>${top.map(a=>`<div class="small" style="padding:3px 0">${esc(brandName(a.brand_id))} — ${esc(hl(a))}</div>`).join('')}</div></div>`;
