@@ -15,7 +15,7 @@ alter table public.feedback enable row level security;
 
 drop policy if exists feedback_insert_own on public.feedback;
 create policy feedback_insert_own on public.feedback for insert to authenticated
-  with check (user_id = auth.uid() and resolved = false and (select public.has_access()));
+  with check (user_id = auth.uid() and resolved = false and (select public.is_aal2()));
 drop policy if exists feedback_admin_read on public.feedback;
 create policy feedback_admin_read on public.feedback for select to authenticated
   using ((select public.is_admin()));
