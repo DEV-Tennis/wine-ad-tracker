@@ -1,4 +1,5 @@
 -- Beta usage tracking. First-party only: events live in this database, tied to the signed-in user.
+-- Gate is is_aal2() (which already excludes paused users and enforces 2FA unless exempt), matching the live project.
 -- Users can INSERT their own events (never read or change them). Only admins can read, via the usage_summary() function or directly.
 -- Event types: session, ad_view, filter, search, grade_save, brand_view.
 
@@ -17,7 +18,7 @@ alter table public.usage_events enable row level security;
 
 drop policy if exists usage_events_insert_own on public.usage_events;
 create policy usage_events_insert_own on public.usage_events for insert to authenticated
-  with check (user_id = auth.uid() and (select public.has_access()));
+  with check (user_id = auth.uid() and (select public.is_aal2()));
 drop policy if exists usage_events_admin_read on public.usage_events;
 create policy usage_events_admin_read on public.usage_events for select to authenticated
   using ((select public.is_admin()));
