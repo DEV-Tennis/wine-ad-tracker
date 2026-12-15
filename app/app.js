@@ -8,6 +8,37 @@ const S = {user:null, ads:[], brands:[], parents:[], bmap:{}, pmap:{}, members:n
   view:'library', page:0, sort:{k:'date', dir:-1}, f:{q:'',region:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''}, urls:{}};
 const EMPTY_F = () => ({q:'',region:'',parent:'',brand:'',type:'',tag:'',ai:'',my:'',watch:false,status:''});
 
+// ---------- beta usage tracking ----------
+// Targets for the admin "Beta usage" panel. Edit these numbers to change what counts as green / amber / red.
+const USAGE_TARGETS = {
+  activationViews: 10,   // ad detail views within 48 hours of the invite (pass/fail)
+  activeDays: 2,         // distinct days with a session in the last 14 days
+  adViewsPerWeek: 15,    // ad detail views in the last 7 days
+  filtersPerWeek: 3,     // filters or searches applied in the last 7 days
+  gradesPerWeek: 1,      // grades saved in the last 7 days
+  engagedMin: 3,         // "engaged" = hits at least this many of the 4 weekly targets above (activeDays, views, filters, grades)
+  greenDays: 7,          // last seen within this many days = green
+  amberDays: 14          // within this many days = amber, longer (or never) = red
+};
+const usageQ = []; let usageTimer = null;
+function track(event, o = {}){
+  if (!S.user) return;
+  usageQ.push({user_id: S.user.id, event, ad_id: o.ad_id || null, brand_id: o.brand_id || null, meta: o.meta || {}});
+  if (usageQ.length >= 20) return flushUsage();
+  clearTimeout(usageTimer); usageTimer = setTimeout(flushUsage, 4000);
+}
+function flushUsage(){
+  clearTimeout(usageTimer); if (!usageQ.length) return;
+  const rows = usageQ.splice(0, usageQ.length);
+  sb.from('usage_events').insert(rows).then(r => { if (r?.error) console.warn('usage log failed', r.error.message); }, () => {});   // never let logging break the app
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushUsage(); });
+window.addEventListener('pagehide', flushUsage);
+function trackSession(){   // one "session" per browser tab per 30 minutes
+  try { const t = +sessionStorage.getItem('lastSession') || 0; if (Date.now() - t < 30*60*1000) return; sessionStorage.setItem('lastSession', Date.now()); } catch(e){}
+  track('session');
+}
+
 // ---------- helpers ----------
 const starsOf = m => m >= 4.5 ? 5 : m >= 3.75 ? 4 : m >= 2.75 ? 3 : m >= 2 ? 2 : 1;
 const starHtml = n => n ? `<span class="stars" role="img" aria-label="${n} of 5 stars">${'★'.repeat(n)}<span class="off">${'★'.repeat(5-n)}</span></span>` : '<span class="muted" aria-label="Not graded">–</span>';
@@ -161,6 +192,7 @@ async function startApp(){
   if (!prof) return shell('<p><b>No access yet</b></p><p class="small muted">Your account is not on the invite list. Ask the account admin to invite this email.</p><button class="link" id="out">Sign out</button>') || bindOut();
   if (prof.disabled) return shell('<p><b>Access paused</b></p><p class="small muted">Your access has been turned off. Contact the account admin.</p><button class="link" id="out">Sign out</button>') || bindOut();
   try { await loadData(); } catch(e){ return shell(`<div class="err">${esc(e.message)}</div>`); }
+  trackSession();
   render();
 }
 
@@ -277,8 +309,8 @@ async function libraryView(){
   </section>${sel?'<aside class="detailp" id="det" tabindex="-1" aria-label="Ad details"></aside>':''}</div>`;
   bindBrandCard();
   const on = (id, ev, fn) => document.getElementById(id).addEventListener(ev, fn);
-  on('q','input', e => { f.q = e.target.value; S.page = 0; clearTimeout(S.qt); S.qt = setTimeout(() => { libraryView().then(()=>{const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99);}); }, 250); });
-  for (const [id,key] of [['fregion','region'],['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; libraryView(); });
+  on('q','input', e => { f.q = e.target.value; S.page = 0; clearTimeout(S.qt2); if (f.q.trim().length >= 2) S.qt2 = setTimeout(() => track('search', {meta:{len:f.q.trim().length}}), 1200); clearTimeout(S.qt); S.qt = setTimeout(() => { libraryView().then(()=>{const q=document.getElementById('q');q.focus();q.setSelectionRange(99,99);}); }, 250); });
+  for (const [id,key] of [['fregion','region'],['fparent','parent'],['fbrand','brand'],['ftype','type'],['ftag','tag'],['fstatus','status'],['fai','ai'],['fmy','my']]) on(id,'change', e => { f[key] = e.target.value; if (key==='parent') f.brand = ''; S.page = 0; track('filter', {brand_id: key==='brand' && e.target.value ? e.target.value : null, meta:{key, value:e.target.value}}); if (key==='brand' && e.target.value) track('brand_view', {brand_id:e.target.value}); libraryView(); });
   on('fwatch','change', e => { f.watch = e.target.checked; S.page = 0; libraryView(); });
   on('grp','change', e => { S.group = e.target.checked; S.page = 0; libraryView(); });
   on('mt','click', () => { S.mode = 'table'; S.page = 0; libraryView(); }); on('mg','click', () => { S.mode = 'grid'; S.page = 0; libraryView(); });
@@ -364,6 +396,7 @@ function exportCsv(){
   const l = document.createElement('a'); l.href = url; l.download = 'wine-ads-view.csv'; l.click(); URL.revokeObjectURL(url);
 }
 async function detailPanel(a){
+  if (S.lastViewed !== a.id) { S.lastViewed = a.id; track('ad_view', {ad_id:a.id, brand_id:a.brand_id}); }
   const el = document.getElementById('det'), g = S.grades[a.id] || {}, mine = S.utags[a.id] || [];
   await signUrls([a]);
   const imgs = (a.creative_paths||[]).slice(0,1).map(p => `<img data-p="${esc(p)}" alt="Ad creative: ${esc(hl(a))}">`).join('');
@@ -390,7 +423,7 @@ async function detailPanel(a){
     if (!draft.stars) return alert('Pick an overall star rating or fill all four rubric scores.');
     const row = {ad_id:a.id, hook:draft.hook||null, visual:draft.visual||null, offer:draft.offer||null, brand:draft.brand||null, stars:draft.stars, note:document.getElementById('note').value||null, updated_at:new Date().toISOString()};
     const {data, error} = await sb.from('user_grades').upsert(row, {onConflict:'user_id,ad_id'}).select().single();
-    if (error) return alert(error.message); S.grades[a.id] = data; libraryView();
+    if (error) return alert(error.message); S.grades[a.id] = data; track('grade_save', {ad_id:a.id, brand_id:a.brand_id}); libraryView();
   };
   el.querySelectorAll('select[data-r]').forEach(s => s.onchange = () => { draft[s.dataset.r] = +s.value || null; const m = rub.map(r=>draft[r]).filter(Boolean); if (m.length===4) draft.stars = starsOf(m.reduce((x,y)=>x+y,0)/4); detailPaint(); });
   const detailPaint = () => el.querySelectorAll('.starpick button').forEach(b => b.classList.toggle('on', draft.stars >= +b.dataset.s));
@@ -411,7 +444,7 @@ function brandsView(){
   document.getElementById('body').innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome))"><table><thead><tr><th>Brand</th><th>Parent company</th><th>Ads</th><th>Avg AI grade</th><th>Watch</th></tr></thead><tbody>${S.brands.filter(b=>counts[b.id]).map(b => { const c = counts[b.id];
     return `<tr><td><button class="link" data-b="${b.id}">${bn(b.id)}</button></td><td>${esc(parentLabel(b.id))}</td><td>${c.n}</td><td>${c.g?(c.s/c.g).toFixed(1):'–'}</td><td><button data-w="${b.id}">${S.watch.has(b.id)?'★ Watching':'☆ Watch'}</button></td></tr>`; }).join('')}</tbody></table></div>`;
   document.querySelectorAll('[data-w]').forEach(b => b.onclick = () => toggleWatch(b.dataset.w));
-  document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { S.f = {...EMPTY_F(), brand: b.dataset.b}; S.view = 'library'; S.page = 0; render(); });
+  document.querySelectorAll('[data-b]').forEach(b => b.onclick = () => { track('brand_view', {brand_id:b.dataset.b}); S.f = {...EMPTY_F(), brand: b.dataset.b}; S.view = 'library'; S.page = 0; render(); });
 }
 function dashView(){
   const n = k => S.ads.filter(a => (a.ad_types||[]).includes(k)).length;
@@ -460,9 +493,12 @@ async function adminView(){
   const [{data:inv, error:e1}, {data:profs, error:e2}] = await Promise.all([sb.from('allowed_emails').select('*').order('created_at'), sb.from('profiles').select('*')]);
   if (e1 || e2) return body.innerHTML = `<div class="main err">${esc((e1||e2).message)}</div>`;
   const pmail = Object.fromEntries(profs.map(p => [p.email.toLowerCase(), p]));
+  const {data:usage, error:e3} = await sb.rpc('usage_summary', {p_days: 14});
+  const usageHtml = usagePanel(usage, e3);
   const roleSel = (id, cur) => `<select data-role="${esc(id)}" aria-label="Role for ${esc(id)}">${['admin','beta','member'].map(r=>`<option ${r===cur?'selected':''}>${r}</option>`).join('')}</select>`;
   const mfaSel = (id, cur, role) => role === 'admin' ? '<span class="small muted">Required</span>' : `<select data-mfa="${esc(id)}" aria-label="Two-factor for ${esc(id)}"><option value="1" ${cur?'':'selected'}>Required</option><option value="0" ${cur?'selected':''}>Not required</option></select>`;
-  body.innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:900px">
+  body.innerHTML = `<div class="main" style="height:calc(100vh - var(--chrome));max-width:1100px">
+  ${usageHtml}
   <div class="card"><b>Invite someone</b><p class="small muted">They can then create an account at this site with that exact email, set up their sign-in. Two-factor (2FA) is required unless you choose "Not required" (beta testers only; admins always need 2FA). Roles: <b>admin</b> manages access, <b>beta</b> is a tester, <b>member</b> is a regular customer.</p>
   <form id="inv" style="display:flex;gap:8px;flex-wrap:wrap"><input type="email" id="iem" aria-label="Email to invite" placeholder="email@company.com" required style="min-width:260px"><select id="irole" aria-label="Role"><option>beta</option><option>member</option><option>admin</option></select><select id="imfa" aria-label="Two-factor"><option value="1">2FA required</option><option value="0">No 2FA (password only)</option></select><input id="inote" aria-label="Note" placeholder="Note (company, why)" style="min-width:200px"><button class="primary">Add invite</button></form><div class="err" id="ierr"></div></div>
   <div class="card" style="padding:0"><table><thead><tr><th>Email</th><th>Role</th><th>2FA</th><th>Status</th><th>Note</th><th></th></tr></thead><tbody>${inv.map(i => { const p = pmail[i.email];
@@ -484,6 +520,43 @@ async function adminView(){
     const p = pmail[email]; if (p) { const r = await sb.from('profiles').update({mfa_exempt: exempt}).eq('id', p.id); if (r.error) return alert(r.error.message); } adminView(); });
   body.querySelectorAll('[data-tog]').forEach(el => el.onclick = async () => { const {error} = await sb.from('profiles').update({disabled: el.dataset.dis === '1'}).eq('id', el.dataset.tog); if (error) return alert(error.message); adminView(); });
   body.querySelectorAll('[data-rm]').forEach(el => el.onclick = async () => { if (!confirm('Remove invite for ' + el.dataset.rm + '?')) return; const {error} = await sb.from('allowed_emails').delete().eq('email', el.dataset.rm); if (error) return alert(error.message); adminView(); });
+}
+
+// ---------- admin: beta usage ----------
+function usageStatus(u){
+  const T = USAGE_TARGETS, day = 86400000;
+  const age = u.last_seen ? (Date.now() - new Date(u.last_seen)) / day : Infinity;
+  const color = age <= T.greenDays ? 'green' : age <= T.amberDays ? 'amber' : 'red';
+  const hits = [u.active_days >= T.activeDays, u.ad_views_7d >= T.adViewsPerWeek, u.filters_7d >= T.filtersPerWeek, u.grades_7d >= T.gradesPerWeek];
+  const open = u.invited_at && (Date.now() - new Date(u.invited_at)) < 2 * day;
+  const act = u.ad_views_first48h >= T.activationViews ? 'pass' : (open ? 'open' : 'fail');
+  return {color, age, hits, score: hits.filter(Boolean).length, act, engaged: hits.filter(Boolean).length >= T.engagedMin};
+}
+function sparkline(arr){
+  const n = arr.length, w = 84, h = 22, max = Math.max(1, ...arr), bw = w / n;
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Activity per day, last ${n} days: ${arr.join(', ')}">${arr.map((v,i) => { const bh = v ? Math.max(2, v / max * (h - 2)) : 1; return `<rect x="${(i*bw+0.5).toFixed(1)}" y="${(h-bh).toFixed(1)}" width="${(bw-1).toFixed(1)}" height="${bh.toFixed(1)}" rx="1" class="${v?'on':''}"/>`; }).join('')}</svg>`;
+}
+function usagePanel(rows, err){
+  if (err) return `<div class="card"><b>Beta usage</b><p class="err small">${esc(err.message)}. Has migration 010 been applied?</p></div>`;
+  const T = USAGE_TARGETS, list = (rows || []).map(u => ({u, s: usageStatus(u)}));
+  const cnt = c => list.filter(x => x.s.color === c).length, eng = list.filter(x => x.s.engaged).length;
+  const cell = (v, t, mark = '') => `<td class="num ${v >= t ? 'hit' : 'miss'}" title="Target ${t}">${v}${mark}</td>`;
+  const label = {green:'Active', amber:'Slipping', red:'Inactive'};
+  const body = list.map(({u, s}) => `<tr>
+    <td><b>${esc(u.email)}</b>${u.note?`<div class="small muted">${esc(u.note)}</div>`:''}${u.disabled?' <span class="pill">paused</span>':''}</td>
+    <td><span class="dot ${s.color}" aria-hidden="true"></span> <span class="small">${label[s.color]}</span>${s.engaged?' <span class="pill t-tasting">Engaged</span>':''}</td>
+    <td class="small nowrap">${!u.signed_up ? 'Not signed up' : !u.last_seen ? 'No activity' : s.age < 1 ? 'Today' : Math.floor(s.age) + 'd ago'}</td>
+    <td class="small nowrap act-${s.act}" title="${u.ad_views_first48h} ad views in the first 48 hours (target ${T.activationViews})">${s.act==='pass'?'✓ Yes':s.act==='open'?'Pending':'✗ No'}</td>
+    ${cell(u.active_days, T.activeDays)}${cell(u.ad_views_7d, T.adViewsPerWeek)}${cell(u.filters_7d, T.filtersPerWeek)}${cell(u.grades_7d, T.gradesPerWeek)}
+    <td class="num">${u.brands}</td>
+    <td class="small">${(u.top_brands||[]).map(b => esc(b.name)).join(', ') || '<span class="muted">–</span>'}</td>
+    <td>${sparkline(u.daily || [])}</td></tr>`).join('');
+  return `<div class="card"><div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px"><b>Beta usage</b>
+    <span class="small muted">${pl(list.length,'tester','testers')} · <span class="dot green"></span>${cnt('green')} <span class="dot amber"></span>${cnt('amber')} <span class="dot red"></span>${cnt('red')} · ${eng} engaged (hit ${T.engagedMin} of 4 targets)</span></div>
+    <p class="small muted">Last 14 days. Weekly columns cover the last 7 days. Status is by last seen: green within ${T.greenDays} days, amber within ${T.amberDays}, otherwise red. Numbers in green met the target. Targets are set in <code>USAGE_TARGETS</code> at the top of app.js.</p>
+    ${list.length ? `<div style="overflow-x:auto"><table class="usage"><thead><tr><th>Tester</th><th>Status</th><th>Last seen</th><th title="${T.activationViews}+ ad views within 48 hours of invite">Activated</th>
+    <th title="Days with a session, last 14 days (target ${T.activeDays})">Active days</th><th title="Ad detail views, last 7 days (target ${T.adViewsPerWeek})">Ad views</th><th title="Filters and searches, last 7 days (target ${T.filtersPerWeek})">Filters</th><th title="Grades saved, last 7 days (target ${T.gradesPerWeek})">Grades</th>
+    <th title="Distinct brands viewed, last 14 days">Brands</th><th>Top brands</th><th>14 days</th></tr></thead><tbody>${body}</tbody></table></div>` : '<p class="muted">No beta testers invited yet.</p>'}</div>`;
 }
 
 // ---------- keyboard ----------

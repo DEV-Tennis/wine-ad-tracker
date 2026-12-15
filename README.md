@@ -25,3 +25,8 @@ User with a second enrolled device signs in with it. Otherwise an admin deletes 
 - **Meta Ad Library terms**: hosting and redistributing creative to paying users is unresolved. Safest fallback is linking to the Ad Library entry instead of storing images.
 - Capture still runs in Chrome on your Mac; server-side capture is a later phase.
 - Alerts (weekly email), team plans/shared team grades, and billing are not built yet.
+
+## Beta usage tracking
+- Migration `supabase/migrations/010_usage_events.sql` adds `usage_events` (testers can only insert their own rows; only admins can read) and the admin-only `usage_summary()` function. **Apply it in the Supabase SQL editor before deploying the app change**; without it the Admin panel shows a hint and nothing else breaks.
+- Events logged: session (once per tab per 30 min), ad view, filter, search, grade saved, brand view. No ad copy, search text or personal data is stored (searches record only length).
+- Admin tab > Beta usage: one row per beta tester with status, last seen, activation, active days, weekly views / filters / grades, distinct brands, top brands, 14-day sparkline. Targets live in `USAGE_TARGETS` at the top of `app/app.js`.
